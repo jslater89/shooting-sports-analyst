@@ -199,3 +199,34 @@ class NewConnectivity {
     required this.rawConnectivity,
   });
 }
+
+/// A sidecar calculator implements support for side games and other optional features,
+/// at present primarily the ladder.
+abstract class ProjectSidecarCalculator {
+  /// Handle calculations required when a project is fully reset.
+  Future<void> onProjectReset(DbRatingProject project);
+
+  /// Handle calculations required when a match is added to a project.
+  ///
+  /// This will be called immediately after the match is added to the project. New ratings
+  /// may not yet be persisted to the database.
+  Future<void> afterMatch({
+    required DbRatingProject project,
+    required RatingGroup group,
+    required ShootingMatch match,
+    required List<DbShooterRating> updatedRatings,
+  });
+
+  /// Handle calculations required when a year boundary is crossed.
+  /// [previousMatch] and [currentMatch] are the match pointers on which the
+  /// year boundary is crossed. This will be called after previousMatch has entered
+  /// the rating data, but before currentMatch has.
+  Future<void> onYearBoundary({
+    required DbRatingProject project,
+    required RatingGroup group,
+    required MatchPointer previousMatch,
+    required int previousYear,
+    required MatchPointer currentMatch,
+    required int currentYear,
+  });
+}
