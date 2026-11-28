@@ -890,6 +890,10 @@ class DbRatingProject with DbSportEntity implements RatingDataSource, EditableRa
       final stepCorrections = corrections.getByInvalidNumber(outputNumber);
       bool appliedCorrection = false;
       for(var correction in stepCorrections) {
+        // Corrections are per-competitor: someone else may have typed the same invalid number.
+        if(correction.name != processedName) {
+          continue;
+        }
         if(outputNumber == correction.correctedNumber) {
           break;
         }
