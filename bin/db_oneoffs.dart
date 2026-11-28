@@ -70,6 +70,7 @@ import 'db_oneoff_impl/finding_adrian_randle.dart';
 import 'db_oneoff_impl/lady_rating_analysis_command.dart';
 import 'db_oneoff_impl/fix_future_match_sport_names_command.dart';
 import 'db_oneoff_impl/open_style_analysis_command.dart';
+import 'db_oneoff_impl/major_entry_counts_command.dart';
 import 'db_oneoff_impl/generate_invitational_invites.dart';
 import 'db_oneoff_impl/long_shot_place_command.dart';
 import 'db_oneoff_impl/r_start_prior_command.dart';
@@ -80,16 +81,19 @@ import "db_oneoff_impl/area_match_research_command.dart";
 import "db_oneoff_impl/career_field_adjusted_metrics_command.dart";
 import "db_oneoff_impl/co_lo_nationals_overlap_command.dart";
 import "db_oneoff_impl/division_handicap_command.dart";
+import "db_oneoff_impl/division_link_bridge_command.dart";
 import "db_oneoff_impl/distinguished_grandmaster_command.dart";
 import "db_oneoff_impl/finish_streaks_command.dart";
 import "db_oneoff_impl/rating_project_correspondence_command.dart";
 import "db_oneoff_impl/loco_correspondence_command.dart";
 import "db_oneoff_impl/elite_head_to_head_command.dart";
 import "db_oneoff_impl/shot_both_years_command.dart";
+import "db_oneoff_impl/loco_crossover_command.dart";
 import "db_oneoff_impl/scoring_close_flips_command.dart";
 import "db_oneoff_impl/match_slope_command.dart";
 import "db_oneoff_impl/distinct_area_champions_command.dart";
 import "db_oneoff_impl/tight_podium_span_command.dart";
+import "db_oneoff_impl/closest_match_finish_command.dart";
 import "db_oneoff_impl/weekend_double_ratings_command.dart";
 import "db_oneoff_impl/bomb_fail_to_finish_command.dart";
 import "db_oneoff_impl/most_stages_in_month_command.dart";
@@ -97,6 +101,11 @@ import "db_oneoff_impl/nationals_points_champion_command.dart";
 import "db_oneoff_impl/match_heat_debug_command.dart";
 import "db_oneoff_impl/stage_reference_hit_factor_command.dart";
 import "db_oneoff_impl/season_tier_command.dart";
+import "db_oneoff_impl/co_lo_gdp_command.dart";
+import "db_oneoff_impl/llr_rho_estimate_command.dart";
+import "db_oneoff_impl/llr_rho_pairs_command.dart";
+import "db_oneoff_impl/llr_noise_model_command.dart";
+import "db_oneoff_impl/florida_triple_crown_command.dart";
 
 late SSALogger _log = SSALogger("DbOneoffs");
 
@@ -155,6 +164,36 @@ Future<void> main(List<String> args) async {
     }
     else if(command == "SBY") {
       await ShotBothYearsCommand(db).executor(console, []);
+    }
+    else if(command == "LCX") {
+      // Positional args follow the LCX menu order; omitted ones use defaults.
+      final lcxCmd = LocoCrossoverCommand(db);
+      final values = <MenuArgumentValue>[];
+      for(var (i, def) in lcxCmd.arguments.indexed) {
+        if(args.length <= i + 1) break;
+        if(def is IntMenuArgument) {
+          values.add(MenuArgumentValue<int>(argument: def, value: int.tryParse(args[i + 1]) ?? def.getDefault()!));
+        }
+        else if(def is StringMenuArgument) {
+          values.add(MenuArgumentValue<String>(argument: def, value: args[i + 1]));
+        }
+      }
+      await lcxCmd.executor(console, values);
+    }
+    else if(command == "MJR") {
+      // Positional args follow the MJR menu order (year, entries, project, list size); omitted ones use defaults.
+      final mjrCmd = MajorEntryCountsCommand(db);
+      final values = <MenuArgumentValue>[];
+      for(var (i, def) in mjrCmd.arguments.indexed) {
+        if(args.length <= i + 1) break;
+        if(def is IntMenuArgument) {
+          values.add(MenuArgumentValue<int>(argument: def, value: int.tryParse(args[i + 1]) ?? def.getDefault()!));
+        }
+        else if(def is StringMenuArgument) {
+          values.add(MenuArgumentValue<String>(argument: def, value: args[i + 1]));
+        }
+      }
+      await mjrCmd.executor(console, values);
     }
     else if(command == "AMR") {
       if(args.length < 3) {
@@ -317,6 +356,21 @@ Future<void> main(List<String> args) async {
         MenuArgumentValue<String>(argument: StringMenuArgument(label: "file"), value: file),
       ]);
     }
+    else if(command == "DLB") {
+      // Positional args follow the DLB menu order; omitted ones use defaults.
+      final dlbCmd = DivisionLinkBridgeCommand(db);
+      final values = <MenuArgumentValue>[];
+      for(var (i, def) in dlbCmd.arguments.indexed) {
+        if(args.length <= i + 1) break;
+        if(def is IntMenuArgument) {
+          values.add(MenuArgumentValue<int>(argument: def, value: int.tryParse(args[i + 1]) ?? def.getDefault()!));
+        }
+        else if(def is StringMenuArgument) {
+          values.add(MenuArgumentValue<String>(argument: def, value: args[i + 1]));
+        }
+      }
+      await dlbCmd.executor(console, values);
+    }
     else if(command == "DAC") {
       await DistinctAreaChampionsCommand(db).executor(console, []);
     }
@@ -392,6 +446,23 @@ Future<void> main(List<String> args) async {
         ],
       );
     }
+    else if(command == "CMF") {
+      final cmfCmd = ClosestMatchFinishCommand(db);
+      final defs = cmfCmd.arguments;
+      final yearArg = defs[0] as IntMenuArgument;
+      final projectArg = defs[1] as StringMenuArgument;
+      final startYear = args.length > 1
+          ? (int.tryParse(args[1]) ?? yearArg.getDefault()!)
+          : yearArg.getDefault()!;
+      final projectName = args.length > 2 ? args[2] : (projectArg.getDefault() ?? "");
+      await cmfCmd.executor(
+        console,
+        [
+          MenuArgumentValue<int>(argument: yearArg, value: startYear),
+          MenuArgumentValue<String>(argument: projectArg, value: projectName),
+        ],
+      );
+    }
     else if(command == "TPS") {
       final tpsCmd = TightPodiumSpanCommand(db);
       final defs = tpsCmd.arguments;
@@ -447,6 +518,75 @@ Future<void> main(List<String> args) async {
         ],
       );
     }
+    else if(command == "CLG") {
+      final clgCmd = CoLoGdpCommand(db);
+      final defs = clgCmd.arguments;
+      final recentArg = defs[0] as IntMenuArgument;
+      final minSideArg = defs[1] as IntMenuArgument;
+      final minStagesArg = defs[2] as IntMenuArgument;
+      final svgArg = defs[3] as StringMenuArgument;
+      int pickInt(int index, IntMenuArgument spec) {
+        if (args.length <= index) {
+          return spec.getDefault()!;
+        }
+        return int.tryParse(args[index]) ?? spec.getDefault()!;
+      }
+      final recentMonths = pickInt(1, recentArg);
+      final minPerSide = pickInt(2, minSideArg);
+      final minStages = pickInt(3, minStagesArg);
+      final svgPath = args.length > 4 ? args[4] : (svgArg.getDefault() ?? "");
+      await clgCmd.executor(
+        console,
+        [
+          MenuArgumentValue<int>(argument: recentArg, value: recentMonths),
+          MenuArgumentValue<int>(argument: minSideArg, value: minPerSide),
+          MenuArgumentValue<int>(argument: minStagesArg, value: minStages),
+          MenuArgumentValue<String>(argument: svgArg, value: svgPath),
+        ],
+      );
+    }
+    else if(command == "RHO") {
+      // Positional args follow the RHO menu order; omitted ones use defaults.
+      final rhoCmd = LlrRhoEstimateCommand(db);
+      final values = <MenuArgumentValue>[];
+      for(var (i, def) in rhoCmd.arguments.indexed) {
+        final raw = args.length > i + 1 ? args[i + 1] : null;
+        if(def is IntMenuArgument) {
+          values.add(MenuArgumentValue<int>(argument: def, value: int.tryParse(raw ?? "") ?? def.getDefault()!));
+        }
+        else if(def is StringMenuArgument) {
+          values.add(MenuArgumentValue<String>(argument: def, value: raw ?? def.getDefault() ?? ""));
+        }
+      }
+      await rhoCmd.executor(console, values);
+    }
+    else if(command == "RHOP") {
+      // Positional args follow the RHOP menu order; omitted ones use defaults.
+      final rhopCmd = LlrRhoPairsCommand(db);
+      final values = <MenuArgumentValue>[];
+      for(var (i, def) in rhopCmd.arguments.indexed) {
+        final raw = args.length > i + 1 ? args[i + 1] : null;
+        if(def is IntMenuArgument) {
+          values.add(MenuArgumentValue<int>(argument: def, value: int.tryParse(raw ?? "") ?? def.getDefault()!));
+        }
+        else if(def is StringMenuArgument) {
+          values.add(MenuArgumentValue<String>(argument: def, value: raw ?? def.getDefault() ?? ""));
+        }
+      }
+      await rhopCmd.executor(console, values);
+    }
+    else if(command == "LNM") {
+      // Positional args follow the LNM menu order; omitted ones use defaults.
+      final lnmCmd = LlrNoiseModelCommand(db);
+      final values = <MenuArgumentValue>[];
+      for(var (i, def) in lnmCmd.arguments.indexed) {
+        final raw = args.length > i + 1 ? args[i + 1] : null;
+        if(def is StringMenuArgument) {
+          values.add(MenuArgumentValue<String>(argument: def, value: raw ?? def.getDefault() ?? ""));
+        }
+      }
+      await lnmCmd.executor(console, values);
+    }
     else if(command == "MHD") {
       final mhdCmd = MatchHeatDebugCommand(db);
       final defs = mhdCmd.arguments;
@@ -457,6 +597,24 @@ Future<void> main(List<String> args) async {
           : yearArg.getDefault()!;
       final projectName = args.length > 2 ? args[2] : (projectArg.getDefault() ?? "");
       await mhdCmd.executor(
+        console,
+        [
+          MenuArgumentValue<int>(argument: yearArg, value: year),
+          MenuArgumentValue<String>(argument: projectArg, value: projectName),
+        ],
+      );
+    }
+    else if(command == "FTC") {
+      // FTC [seasonStartYear] [project]; 0 = every season.
+      final ftcCmd = FloridaTripleCrownCommand(db);
+      final defs = ftcCmd.arguments;
+      final yearArg = defs[0] as IntMenuArgument;
+      final projectArg = defs[1] as StringMenuArgument;
+      final year = args.length > 1
+          ? (int.tryParse(args[1]) ?? yearArg.getDefault()!)
+          : yearArg.getDefault()!;
+      final projectName = args.length > 2 ? args[2] : (projectArg.getDefault() ?? "");
+      await ftcCmd.executor(
         console,
         [
           MenuArgumentValue<int>(argument: yearArg, value: year),
@@ -510,16 +668,20 @@ Future<void> main(List<String> args) async {
     AreaMatchResearchCommand(db),
     CoLoNationalsOverlapCommand(db),
     DivisionHandicapCommand(db),
+    DivisionLinkBridgeCommand(db),
     FinishStreaksCommand(db),
     DistinguishedGrandmasterCommand(db),
     RatingProjectCorrespondenceCommand(db),
     EliteHeadToHeadCommand(db),
     LocoCorrespondenceCommand(db),
     ShotBothYearsCommand(db),
+    LocoCrossoverCommand(db),
+    MajorEntryCountsCommand(db),
     ScoringCloseFlipsCommand(db),
     MatchSlopeCommand(db),
     DistinctAreaChampionsCommand(db),
     TightPodiumSpanCommand(db),
+    ClosestMatchFinishCommand(db),
     WeekendDoubleRatingsCommand(db),
     BombFailToFinishCommand(db),
     MostStagesInMonthCommand(db),
@@ -527,6 +689,11 @@ Future<void> main(List<String> args) async {
     MatchHeatDebugCommand(db),
     StageReferenceHitFactorCommand(db),
     SeasonTierCommand(db),
+    CoLoGdpCommand(db),
+    LlrRhoEstimateCommand(db),
+    LlrRhoPairsCommand(db),
+    LlrNoiseModelCommand(db),
+    FloridaTripleCrownCommand(db),
     QuitCommand(),
   ], menuHeader: "DB Oneoffs ${VersionInfo.version}", commandSelected: (command) async {
     switch(command.command?.runtimeType) {
