@@ -12,9 +12,9 @@ The website ladder is the wide one. Rank I is the first, lower step. Rank II is 
 
 | Tier | Percentile floor |
 | --- | ---: |
-| Diamond | 97 |
-| Ruby | 95 |
-| Emerald | 92.5 |
+| Diamond | 98.5 |
+| Ruby | 96 |
+| Emerald | 93 |
 | Sapphire | 90 |
 | Gold II | 85 |
 | Gold I | 80 |
@@ -25,20 +25,37 @@ The website ladder is the wide one. Rank I is the first, lower step. Rank II is 
 
 A shooter holds the highest floor they have cleared. The displayed rating is the project's usual scale (`formatNumericRating`, about 100 + 100 times the internal rating).
 
-Thin divisions drop tiers. The tiers that remain keep their percentiles and their names. Nothing is renamed or slid down to fill a gap.
+Gems are chosen by the size of the prior year's cutoff field. The percentiles do not move when a gem is left off.
 
-The field size is the prior year's cutoff population (defined below).
-
-| Prior-year cutoff field | Tiers awarded |
+| Prior-year cutoff field | Gems |
 | --- | --- |
-| 300 or more | Full ladder |
-| 150 to 299 | Ruby 95, Sapphire 90, Gold I 80, Silver I 70, Bronze I 60 |
-| 40 to 149 | Sapphire 90, Gold I 80, Silver I 70, Bronze I 60 |
-| Under 40 | No percentile tiers |
+| 300 or more | Diamond 98.5, Ruby 96, Emerald 93, Sapphire 90 |
+| 150 to 299 | Ruby 96, Sapphire 90 |
+| 40 to 149 | Sapphire 90 |
+| Under 40 | No percentile ranks |
 
-On a collapsed ladder the 10-point metal is rank I (Gold I is 80, not a separate "Gold"). Rank II is not awarded. Challenger still applies when the percentile ladder is empty.
+Challenger still applies when the percentile ladder is empty. On the 2026 bars, set from the 2025 field, Open, PCC, Limited Optics, and Carry Optics get all four gems. Limited, Production, and Single Stack get Ruby and Sapphire. Revolver gets Sapphire. Limited 10 is under 40.
 
-On the October 2026 research run, Open, PCC, Limited Optics, and Carry Optics were on the full ladder for 2026. Limited, Production, and Single Stack were on the Ruby ladder. Revolver was on the Sapphire ladder. Limited 10 was under 40 and had no percentile tiers. Those assignments will move as fields change. Hysteresis around 40, 150, and 300 was discussed and not adopted. Revisit it if a division flickers across a boundary from one season to the next.
+Rank II metals require a field of 300. Below that, the 10-point metal is rank I (Gold I is 80, not a separate "Gold"). Rank II is not awarded.
+
+### Five-line fold, not adopted
+
+We also scored a five-line set at 90, 92.5, 95, 97, and 98.5. A band is the prior-year cutoff field strictly above one line and not above the next. The top band is everyone strictly above the highest line. Lines fold until every remaining band has at least 5 people. Ties fold the higher tier first. A field under 40 skips the loop and gets no percentile ranks. A field of 40 or more that collapses to one line keeps Sapphire at 90 even if that band is under 5.
+
+```
+lines = [90, 92.5, 95, 97, 98.5]
+
+loop:
+  bands = counts between lines (top band = above the last line)
+  if all bands >= 5 or only one band: break
+  b = thinnest band (ties: the higher band)
+  if b is top:       remove b's floor line
+  elif b is bottom:  remove b's ceiling line
+  else:              remove the line shared with b's thinner neighbor
+                     (neighbor ties: the higher neighbor)
+```
+
+On the 2026 bars that fold keeps three or four gems on Limited, Production, and Single Stack, topped at 97. The four-line field cuts keep two gems there, topped at 96. The four-line cuts are the ladder. The fold is not.
 
 An older seven-step ladder (Bronze 60, Silver 70, Gold 75, Sapphire 80, Emerald 85, Ruby 90, Diamond 95) remains available in the research command with Wide Tiers off. It ignores field size. It is not the website ladder.
 

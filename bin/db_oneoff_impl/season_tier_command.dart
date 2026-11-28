@@ -829,6 +829,17 @@ void _writeGroup(
       );
     }
 
+    _writeTailProbe(
+      buf,
+      algorithm: algorithm,
+      groupName: group.name,
+      year: year,
+      priorEligible: priorEligible,
+      thisEligible: thisEligible,
+      thisShots: thisShots,
+      paths: pathsByYear[year] ?? {},
+    );
+
     final thisIds = challengersByYear[year] ?? {};
     final carriedIds = challengersByYear[year - 1] ?? {};
     final holders = {...thisIds, ...carriedIds};
@@ -907,12 +918,19 @@ void _writePendingCutoffs(
     "Season $pendingYear pending, if $groupName ended ${pendingYear - 1} now "
     "(${field.length} in the cutoff field):",
   );
+  final sorted = field.map((shot) => shot.rating).toList()..sort();
   if (field.isEmpty || pendingTiers.isEmpty) {
     buf.writeln("  No percentile tiers.");
     buf.writeln("  PENDING\t$groupName\t$pendingYear\tnone\t${field.length}");
+    _writePendingTailProbe(
+      buf,
+      algorithm: algorithm,
+      groupName: groupName,
+      pendingYear: pendingYear,
+      sorted: sorted,
+    );
     return;
   }
-  final sorted = field.map((shot) => shot.rating).toList()..sort();
   buf.writeln("  Ladder ${_ladderId(pendingTiers)}.");
   buf.writeln("  PENDING\t$groupName\t$pendingYear\t${_ladderId(pendingTiers)}\t${field.length}");
   for (final tier in pendingTiers) {
@@ -922,6 +940,115 @@ void _writePendingCutoffs(
     );
     buf.writeln("  PENDING\t$groupName\t$pendingYear\t${tier.name}\t${_fmt(algorithm, cutoff)}");
   }
+  _writePendingTailProbe(
+    buf,
+    algorithm: algorithm,
+    groupName: groupName,
+    pendingYear: pendingYear,
+    sorted: sorted,
+  );
+}
+
+void _writeTailProbe(
+  StringBuffer buf, {
+  required RatingSystem algorithm,
+  required String groupName,
+  required int year,
+  required List<_YearShot> priorEligible,
+  required List<_YearShot> thisEligible,
+  required Map<int, _YearShot> thisShots,
+  required Map<int, _YearPath> paths,
+}) {
+  if (priorEligible.isEmpty) {
+    return;
+  }
+  final sortedPrior = priorEligible.map((shot) => shot.rating).toList()..sort();
+  final sortedThis = thisEligible.map((shot) => shot.rating).toList()..sort();
+  buf.writeln(
+    "  Tail probe, cutoff field ${priorEligible.length} "
+    "(Shield holds among shooters who can earn a tier):",
+  );
+  buf.writeln(
+    "  ${"Pctl".padRight(8)}"
+    "${"Cutoff".padLeft(10)}"
+    "${"Prior>".padLeft(9)}"
+    "${"This>".padLeft(9)}"
+    "${"Shield".padLeft(9)}",
+  );
+  for (final percentile in kTailProbePercentiles) {
+    final cutoff = _percentile(sortedPrior, percentile / 100.0);
+    final priorAbove = _countAbove(sortedPrior, cutoff);
+    final thisAbove = sortedThis.isEmpty ? 0 : _countAbove(sortedThis, cutoff);
+    final shield = _shieldHoldCount(
+      percentile: percentile,
+      cutoff: cutoff,
+      thisShots: thisShots,
+      paths: paths,
+    );
+    buf.writeln(
+      "  ${_pctLabel(percentile).padRight(8)}"
+      "${_fmt(algorithm, cutoff).padLeft(10)}"
+      "${priorAbove.toString().padLeft(9)}"
+      "${thisAbove.toString().padLeft(9)}"
+      "${shield.toString().padLeft(9)}",
+    );
+    buf.writeln(
+      "  TAIL\t$groupName\t$year\t$percentile\t${priorEligible.length}\t"
+      "${_fmt(algorithm, cutoff)}\t$priorAbove\t$thisAbove\t$shield",
+    );
+  }
+  buf.writeln(
+    "  TAILMAX\t$groupName\t$year\t${priorEligible.length}\t${_fmt(algorithm, sortedPrior.last)}",
+  );
+}
+
+void _writePendingTailProbe(
+  StringBuffer buf, {
+  required RatingSystem algorithm,
+  required String groupName,
+  required int pendingYear,
+  required List<double> sorted,
+}) {
+  if (sorted.isEmpty) {
+    return;
+  }
+  buf.writeln("  Pending tail, if the cutoff field stayed at ${sorted.length}:");
+  for (final percentile in kTailProbePercentiles) {
+    final cutoff = _percentile(sorted, percentile / 100.0);
+    final above = _countAbove(sorted, cutoff);
+    buf.writeln(
+      "  ${_pctLabel(percentile).padRight(8)}${_fmt(algorithm, cutoff).padLeft(10)}${above.toString().padLeft(9)}",
+    );
+    buf.writeln(
+      "  TAILPENDING\t$groupName\t$pendingYear\t$percentile\t${sorted.length}\t"
+      "${_fmt(algorithm, cutoff)}\t$above",
+    );
+  }
+}
+
+int _shieldHoldCount({
+  required double percentile,
+  required double cutoff,
+  required Map<int, _YearShot> thisShots,
+  required Map<int, _YearPath> paths,
+}) {
+  final tier = _Tier(_pctLabel(percentile), percentile);
+  final tiers = [tier];
+  final cutoffs = {tier: cutoff};
+  var held = 0;
+  for (final entry in thisShots.entries) {
+    if (!entry.value.earnsTier) {
+      continue;
+    }
+    final path = paths[entry.key];
+    final ratings = path == null || path.ratings.isEmpty
+        ? <double>[entry.value.rating]
+        : path.ratings;
+    if (_shieldTier(ratings, tiers, cutoffs) != null) {
+      held++;
+    }
+  }
+  return held;
 }
 
 void _writeTotals(
@@ -1165,6 +1292,11 @@ void _writeChurn(
 }
 
 const List<double> kRulePercentiles = [97, 95, 90, 80, 60];
+
+/// Research floors above and below the current top gem. 98.5 is the Obsidian
+/// candidate. The lower floors are there so a thin division can be compared
+/// at the percentile that would actually be its top tier.
+const List<double> kTailProbePercentiles = [80, 90, 92.5, 93, 95, 96, 97, 98.5];
 
 class _RuleBook {
   final Map<int, _MajorHistogram> majors = {};
