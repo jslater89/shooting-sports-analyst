@@ -5,6 +5,7 @@
  */
 
 import 'package:collection/collection.dart';
+import 'package:shooting_sports_analyst/data/database/schema/ratings.dart';
 import 'package:shooting_sports_analyst/data/ranking/rater_types.dart';
 import 'package:shooting_sports_analyst/data/sport/builtins/links/registry.dart';
 import 'package:shooting_sports_analyst/data/sport/model.dart';
@@ -42,6 +43,40 @@ class CareerStats {
 
   CareerStats(this.sport, this.rating) {
     _calculateAnnualStats();
+  }
+
+  /// The rating project this rating belongs to, used for member number corrections.
+  late final DbRatingProject? _project = _loadProject();
+
+  DbRatingProject? _loadProject() {
+    final link = rating.wrappedRating.project;
+    try {
+      if(!link.isLoaded) {
+        link.loadSync();
+      }
+      return link.value;
+    }
+    catch(e) {
+      // In-memory ratings (not yet saved) have unattached links.
+      _log.v("No rating project for ${rating.name}: $e");
+      return null;
+    }
+  }
+
+  /// True if [entry] is this rating's competitor at [event]'s match.
+  ///
+  /// Prefers the rating event's entry ID, which is set when the event is created and
+  /// survives member number mismatches (e.g. a typo'd number corrected by the project).
+  /// Falls back to member numbers, including all alternate forms and the project's
+  /// member number corrections.
+  bool isRatedEntry(MatchEntry entry, RatingEvent event) {
+    if(entry.entryId == event.wrappedEvent.entryId) return true;
+    if(rating.equalsShooter(entry, allPossibleMemberNumbers: true)) return true;
+
+    final project = _project;
+    if(project == null || entry.memberNumber.isEmpty) return false;
+    final corrected = project.resolveMemberNumberCorrectionsSync(name: entry.name, memberNumber: entry.memberNumber);
+    return rating.knownMemberNumbers.contains(corrected) || rating.allPossibleMemberNumbers.contains(corrected);
   }
 
   late PeriodicStats careerStats;
@@ -275,7 +310,7 @@ class PeriodicStats {
       matchScore = matchScoreCache.getScore(match, divisions, null);
       if(matchScore == null) {
         var scores = match.getScoresFromFilters(FilterSet(sport, divisions: divisions, empty: true, mode: FilterMode.or));
-        matchScore = scores.entries.firstWhereOrNull((element) => rating.equalsShooter(element.key))?.value;
+        matchScore = scores.entries.firstWhereOrNull((element) => career.isRatedEntry(element.key, event))?.value;
         if(matchScore == null) {
           _log.w("Shooter ${rating.name} doesn't have a score for match ${match.name}");
           continue;
@@ -283,20 +318,40 @@ class PeriodicStats {
         matchScoreCache.setScore(match, divisions, null, matchScore);
       }
 
-      classMatchScore = matchScoreCache.getScore(match, divisions, matchScore.shooter.classification);
-      if(classMatchScore == null) {
-        var stageClassScores = match.getScores(
-          shooters: match.shooters.where((element) =>
-            matchScore!.shooter.division == element.division
-            && matchScore.shooter.classification == element.classification
-          ).toList()
-        );
-        classMatchScore = stageClassScores.entries.firstWhereOrNull((element) => rating.equalsShooter(element.key))?.value;
+      // Match-level bookkeeping happens as soon as we have a match score, so that a
+      // missing class or stage score doesn't drop the match from the counts.
+      if(matchScore.shooter.dq) {
+        dqs.add(event.match);
+      }
+      if(events.contains(event)) {
+        matchesWithRatingChanges.add(event.match);
+      }
+      if(!matches.contains(event.match) && event.match.level != null) {
+        matchesByLevel[event.match.level!] ??= 0;
+        matchesByLevel[event.match.level!] = matchesByLevel[event.match.level!]! + 1;
+      }
+      matches.add(event.match);
+
+      // A null classification would collide with the overall score's cache key (and
+      // there's no class to score against), so skip class stats in that case.
+      final shooterClassification = matchScore.shooter.classification;
+      if(shooterClassification != null) {
+        classMatchScore = matchScoreCache.getScore(match, divisions, shooterClassification);
         if(classMatchScore == null) {
-          _log.w("Shooter ${rating.name} doesn't have a score for class ${matchScore.shooter.classification!.name} in match ${match.name}");
-          continue;
+          var stageClassScores = match.getScores(
+            shooters: match.shooters.where((element) =>
+              matchScore!.shooter.division == element.division
+              && shooterClassification == element.classification
+            ).toList()
+          );
+          classMatchScore = stageClassScores.entries.firstWhereOrNull((element) => career.isRatedEntry(element.key, event))?.value;
+          if(classMatchScore == null) {
+            _log.w("Shooter ${rating.name} doesn't have a score for class ${shooterClassification.name} in match ${match.name}");
+          }
+          else {
+            matchScoreCache.setScore(match, divisions, shooterClassification, classMatchScore);
+          }
         }
-        matchScoreCache.setScore(match, divisions, matchScore.shooter.classification!, classMatchScore);
       }
 
       if(byStage) {
@@ -324,9 +379,9 @@ class PeriodicStats {
         stageFinishes.add(stagePlace);
         stagePercentages.add(stagePercentage);
 
-        final stageClassScore = classMatchScore.stageScores[stage];
+        final stageClassScore = classMatchScore?.stageScores[stage];
         if(stageClassScore != null) {
-        classStageFinishes.add(stageClassScore.place);
+          classStageFinishes.add(stageClassScore.place);
           classStagePercentages.add(stageClassScore.percentage);
           if (stageClassScore.place == 1) {
             classStageWins += 1;
@@ -346,18 +401,6 @@ class PeriodicStats {
         totalPoints += eventScore.score.points;
       }
 
-      if(eventScore.shooter.dq) {
-        dqs.add(event.match);
-      }
-      if(events.contains(event)) {
-        matchesWithRatingChanges.add(event.match);
-      }
-      if(!matches.contains(event.match) && event.match.level != null) {
-        matchesByLevel[event.match.level!] ??= 0;
-        matchesByLevel[event.match.level!] = matchesByLevel[event.match.level!]! + 1;
-      }
-      matches.add(event.match);
-
       final matchClassification = eventScore.shooter.classification;
 
       if(!countedMatchResults.containsKey(event.match.sourceIds.first)) {
@@ -375,7 +418,7 @@ class PeriodicStats {
         matchPercentages.add(canonicalMatch?.percentage ?? matchScore.percentage);
         if (matchPlace == 1) matchWins += 1;
 
-        if (matchClassification != null) {
+        if (matchClassification != null && classMatchScore != null) {
           if(!matchClassification.fallback) {
             classMatchPlaces.add(classMatchScore.place);
             classMatchPercentages.add(classMatchScore.percentage);
