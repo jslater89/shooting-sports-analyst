@@ -1002,7 +1002,11 @@ class RatingProjectLoader {
 
         // If we enter e.g. FY115519, we also want to catch cases where the user enters A155519 or TY115519,
         // but we don't want to make a mapping that maps the same number to itself.
-        var alternateForms = sport.shooterDeduplicator?.alternateForms(fix.sourceNumber, includeInternationalVariants: hasInternationalNumbers) ?? [];
+        var alternateForms = sport.shooterDeduplicator?.alternateForms(
+          fix.sourceNumber,
+          includeInternationalVariants: hasInternationalNumbers,
+          includeNoncanonicalVariants: true,
+        ) ?? [];
         alternateForms.removeWhere((n) => n == fix.sourceNumber);
         for(var number in alternateForms) {
           var corrections = settings.memberNumberCorrections.getByName(fix.deduplicatorName);

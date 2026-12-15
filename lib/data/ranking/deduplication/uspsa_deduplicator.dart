@@ -742,11 +742,11 @@ class USPSADeduplicator extends StandardDeduplicator {
 
   Map<String, String> _normalizeNumberCache = {};
   /// Normalized USPSA numbers are all uppercase and contain only the following letters
-  /// in addition to numbers: FYTABLRD
+  /// in addition to numbers: FYTABLRDJ
   @override
   String normalizeNumber(String number) {
     if(_normalizeNumberCache.containsKey(number)) return _normalizeNumberCache[number]!;
-    var n = number.toUpperCase().replaceAll(RegExp(r"[^FYTABLRD0-9]"), "");
+    var n = number.toUpperCase().replaceAll(RegExp(r"[^FYTABLRDJ0-9]"), "");
     _normalizeNumberCache[number] = n;
     return n;
   }
@@ -767,7 +767,7 @@ class USPSADeduplicator extends StandardDeduplicator {
   Map<String, String> _stripATYFYCache = {};
   String _stripATYFY(String number) {
     if(_stripATYFYCache.containsKey(number)) return _stripATYFYCache[number]!;
-    var n = number.replaceFirst(RegExp(r"[ATFY]{1,3}"), "");
+    var n = number.replaceFirst(RegExp(r"[ATFYJ]{1,3}"), "");
 
     // Any numbers remaining that aren't L, B, or RD are invalid.
     // (Or any of the complimentary or charter numbers, but honestly,
@@ -795,7 +795,7 @@ class USPSADeduplicator extends StandardDeduplicator {
     return fy ?? ty ?? a ?? numbers.first;
   }
 
-  List<String> alternateForms(String number, {bool includeInternationalVariants = false}) {
+  List<String> alternateForms(String number, {bool includeInternationalVariants = false, bool includeNoncanonicalVariants = false}) {
     var type = classify(number);
     if(type == MemberNumberType.standard) {
       // Is this a USPSA-issued foreign member number?
@@ -805,6 +805,9 @@ class USPSADeduplicator extends StandardDeduplicator {
       forms.add("A$numericComponent");
       forms.add("TY$numericComponent");
       forms.add("FY$numericComponent");
+      if(includeNoncanonicalVariants) {
+        forms.add("J$numericComponent");
+      }
       if(includeInternationalVariants || internationalPattern.hasMatch(number)) {
         forms.add("F$numericComponent");
         forms.add("TYF$numericComponent");
@@ -833,7 +836,7 @@ class USPSADeduplicator extends StandardDeduplicator {
     if(number.startsWith(RegExp("L[0-9]")) || number.startsWith(RegExp("FL[0-9]"))) return MemberNumberType.life;
 
     // Intended to match: A, TY, FY, F, TYF, and FYF numbers.
-    if(number.startsWith(RegExp(r"A\d+|TY\d+|FY\d+|F\d+|TYF\d+|FYF\d+"))) return MemberNumberType.standard;
+    if(number.startsWith(RegExp(r"A\d+|TY\d+|FY\d+|F\d+|TYF\d+|FYF\d+|J\d+"))) return MemberNumberType.standard;
 
     // International competitors sometimes enter a pure-numeric IPSC regional member number,
     // and we don't want to add A/TY/FY to those in [alternateForms] to avoid overlapping with

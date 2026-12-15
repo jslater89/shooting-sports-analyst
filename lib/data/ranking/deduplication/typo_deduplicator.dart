@@ -29,7 +29,7 @@ class TypoDeduplicator extends StandardDeduplicator {
   TypoDeduplicator({required this.sportName, this.validNumberRegex});
 
   @override
-  List<String> alternateForms(String number, {bool includeInternationalVariants = false}) {
+  List<String> alternateForms(String number, {bool includeInternationalVariants = false, bool includeNoncanonicalVariants = false}) {
     return [number];
   }
 

@@ -93,7 +93,13 @@ abstract class ShooterDeduplicator {
   /// In cases (like frickin' USPSA) where member 123456 may be prefixed in one of
   /// several ways without changing the numeric element (A, TY, FY) or the underlying
   /// member, we want to be able to save all of them to the database at once.
-  List<String> alternateForms(String number, {bool includeInternationalVariants = false});
+  ///
+  /// In cases (again, like frickin' USPSA) where there exist certain nonstandard/uncommon
+  /// variants of member numbers on the same sequence (e.g. 'J' for junior associate numbers),
+  /// includeNonCanonicalVariants will include these variants in the returned list. Since they
+  /// are at minimum rare, if not altogether nonstandard, they shouldn't generally get sucked into
+  /// allPossibleMemberNumbers.
+  List<String> alternateForms(String number, {bool includeInternationalVariants = false, bool includeNoncanonicalVariants = false});
 
   /// Because of, once again, frickin' USPSA, which has US-only associate numbers but also
   /// international associate numbers that are valid USPSA numbers but not valid international
@@ -181,7 +187,8 @@ enum MemberNumberType {
   /// number.
   international,
 
-  ///
+  /// A, TY, FY, F, TYF, FYF, and J numbers: standard associate member numbers
+  /// in USPSA.
   standard,
   life,
   benefactor,
