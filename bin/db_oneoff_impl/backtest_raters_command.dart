@@ -96,6 +96,31 @@ enum _Quintile {
   }
 }
 
+/// Bucket by the competitor's number of rated events in the backtesting
+/// project before the held-out match (i.e. the rating's event count, since
+/// the project stops before every held-out match). Zero cannot occur: ratings
+/// with no events are filtered out upstream.
+enum _ExperienceBucket {
+  zero,
+  one,
+  twoToFour,
+  fivePlus;
+
+  String get label => switch (this) {
+    _ExperienceBucket.zero => "0 events",
+    _ExperienceBucket.one => "1 event",
+    _ExperienceBucket.twoToFour => "2-4 events",
+    _ExperienceBucket.fivePlus => "5+ events",
+  };
+
+  static _ExperienceBucket fromEvents(int n) {
+    if (n <= 0) return _ExperienceBucket.zero;
+    if (n == 1) return _ExperienceBucket.one;
+    if (n <= 4) return _ExperienceBucket.twoToFour;
+    return _ExperienceBucket.fivePlus;
+  }
+}
+
 /// One observation pulled from a single (mode, project, group, match, shooter).
 class _Sample {
   final _Mode mode;
@@ -158,6 +183,10 @@ class BacktestRatersCommand extends DbOneoffCommand {
 
   @override
   final String title = "Backtest Raters (Elo / Glicko / LLR)";
+
+  /// (mode, algorithm, prior-event-count bucket) -> stats. Answers "do
+  /// changes aimed at newcomers move the low-experience buckets?"
+  final Map<(_Mode, String, _ExperienceBucket), RatioForecastStatsAccumulator> _overallByExperience = {};
 
   /// Project name -> human label.
   static const Map<String, String> _projectsToTest = {
@@ -257,6 +286,31 @@ class BacktestRatersCommand extends DbOneoffCommand {
         await project.dbGroups.load();
       }
       final groups = project.groups;
+
+      // Held-out integrity: the project must stop before every held-out
+      // match and must not contain any of them.
+      {
+        final used = project.matchesToUse();
+        final dates = used.map((m) => m.date).nonNulls.toList()..sort();
+        console.print(
+          "[held-out] $projectName: ${used.length} matches"
+          "${dates.isEmpty ? "" : ", last ${dates.last.toIso8601String().substring(0, 10)}"}",
+        );
+        for (final btMatch in _matches) {
+          final dbMatch = await _resolveMatch(btMatch);
+          if (dbMatch == null) {
+            continue;
+          }
+          final leaked = used.any((p) =>
+              p.sourceIds.any(dbMatch.sourceIds.contains) || p.name == dbMatch.eventName);
+          final after = dates.isEmpty || dbMatch.date.isAfter(dates.last);
+          console.print(
+            "[held-out] ${dbMatch.date.toIso8601String().substring(0, 10)} ${dbMatch.eventName}: "
+            "${leaked ? "IN PROJECT (leak!)" : "not in project"}, "
+            "${after ? "after project end" : "BEFORE project end"}",
+          );
+        }
+      }
 
       for (final group in groups) {
         for (final mode in _Mode.values) {
@@ -487,6 +541,14 @@ class BacktestRatersCommand extends DbOneoffCommand {
         () => RatioForecastStatsAccumulator(),
       );
       _accumulate(sample, ratingBucketStats);
+      final expBucket = _ExperienceBucket.fromEvents(prediction.shooter.length);
+      _accumulate(
+        sample,
+        _overallByExperience.putIfAbsent(
+          (mode, algorithmLabel, expBucket),
+          () => RatioForecastStatsAccumulator(),
+        ),
+      );
     }
   }
 
@@ -680,6 +742,30 @@ class BacktestRatersCommand extends DbOneoffCommand {
       algoOrder: algoOrder,
     );
 
+    for (final mode in _Mode.values) {
+      console.print("");
+      console.print("=== Per algorithm, bucketed by prior rated events — mode=${mode.label} ===");
+      for (final algo in algoOrder) {
+        console.print("$algo:");
+        for (final bucket in _ExperienceBucket.values) {
+          final s = _overallByExperience[(mode, algo, bucket)];
+          if (s == null || s.n == 0) {
+            console.print("  ${bucket.label.padRight(11)}  n=0");
+            continue;
+          }
+          console.print(
+            "  ${bucket.label.padRight(11)}  "
+            "n=${s.n.toString().padLeft(5)}  "
+            "MPE=${formatSignedForecastPercent(s.mpe).padLeft(8)}  "
+            "MAPE=${(s.mape * 100).toStringAsFixed(2).padLeft(6)}%  "
+            "CRPS=${s.crps.toStringAsFixed(4)}  "
+            "1σ=${(s.coverage1 * 100).toStringAsFixed(1).padLeft(5)}%  "
+            "2σ=${(s.coverage2 * 100).toStringAsFixed(1).padLeft(5)}%",
+          );
+        }
+      }
+    }
+
     _log.i("Backtest complete");
   }
 
@@ -816,6 +902,20 @@ class BacktestRatersCommand extends DbOneoffCommand {
       _writeCsvRow(
         buffer,
         scope: "rating_quintile",
+        mode: mode.label,
+        algorithm: algo,
+        project: "",
+        group: "",
+        bucket: bucket.label,
+        stats: entry.value,
+      );
+    }
+
+    for (final entry in _overallByExperience.entries) {
+      final (mode, algo, bucket) = entry.key;
+      _writeCsvRow(
+        buffer,
+        scope: "experience",
         mode: mode.label,
         algorithm: algo,
         project: "",
