@@ -13,6 +13,7 @@ import "admin_console_impl/context.dart";
 import "admin_console_impl/export_rating_projects_command.dart";
 import "admin_console_impl/import_calculate_projects_command.dart";
 import "admin_console_impl/main_menu.dart";
+import "admin_console_impl/patch_project_settings_command.dart";
 
 Future<void> main(List<String> args) async {
   final serverDebugProvider = ServerDebugProvider(isMultiIsolate: false);
@@ -59,6 +60,10 @@ Future<void> main(List<String> args) async {
       fullRecalc: fullRecalc,
       skipDeduplication: skipDeduplication,
     );
+    exit(ok ? 0 : 1);
+  }
+  else if(args.isNotEmpty && args[0] == "PPS") {
+    final ok = await PatchProjectSettingsCommand(ctx).run(console, args.skip(1).toList());
     exit(ok ? 0 : 1);
   }
   else if(args.isNotEmpty && args[0] == "ERP") {
