@@ -4,6 +4,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
+import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:shooting_sports_analyst/data/database/schema/ratings/rating_report.dart';
 import 'package:shooting_sports_analyst/util.dart';
@@ -122,6 +123,20 @@ extension RatingReportTypeUiBuilder on RatingReportType{
             "either a bug with the scoring system, an issue with the match data, or simply a low-participation "
             "division with some no-shows."
           ),
+        ];
+      case RatingReportType.multipleRatingsForOneMember:
+        var typedData = data.data as MultipleRatingsForOneMember;
+        return [
+          Text(
+            "Looking up ${typedData.incomingNumber} under its alternate forms "
+            "(${typedData.probedForms.join(", ")}) found more than one existing rating in "
+            "${typedData.ratingGroupName}. The match was scored on the first rating "
+            "(${typedData.memberNumbers.firstOrNull ?? "(none)"}). The other ratings were left "
+            "unchanged so the conflict stays visible. Add a data entry fix or member number "
+            "mapping, then recalculate."
+          ),
+          SizedBox(height: 8),
+          ...typedData.memberNumbers.map((number) => Text(" • $number")),
         ];
     }
   }

@@ -24,6 +24,7 @@ import 'package:shooting_sports_analyst/data/ranking/deduplication/conflict.dart
 import 'package:shooting_sports_analyst/data/ranking/deduplication/shooter_deduplicator.dart';
 import 'package:shooting_sports_analyst/data/ranking/interfaces.dart';
 import 'package:shooting_sports_analyst/data/ranking/member_number_correction.dart';
+import 'package:shooting_sports_analyst/data/ranking/member_number_forms.dart';
 import 'package:shooting_sports_analyst/data/ranking/project_settings.dart';
 import 'package:shooting_sports_analyst/data/ranking/rater_types.dart';
 import 'package:shooting_sports_analyst/data/ranking/timings.dart';
@@ -1266,7 +1267,15 @@ class RatingProjectLoader {
         s.memberNumber = processed;
 
         // Look for valid mappings (user first, then auto), and apply them if found.
-        var possibleNumbers = _alternateForms(s.memberNumber);
+        // Pre-mapping forms are kept for storage on a link-ingest join/create.
+        var preMappingForms = memberNumberFormsForIngest(
+          number: s.memberNumber,
+          projectSport: sport,
+          matchSport: match.sport,
+          usesSportLink: usesSportLink,
+          checkUspsaAlternateForms: settings.checkUspsaAlternateForms,
+        );
+        var possibleNumbers = preMappingForms.lookupKeys;
         String? mappingTarget;
         bool autoMapping = false;
         for(var number in possibleNumbers) {
@@ -1350,32 +1359,80 @@ class RatingProjectLoader {
           project.addReport(report);
         }
 
+        // Lookup forms follow the final (mapped/corrected) number. Storage on the
+        // link path still uses the pre-mapping forms when those are the ones that
+        // identified the competitor.
+        final identityForms = memberNumberFormsForIngest(
+          number: s.memberNumber,
+          projectSport: sport,
+          matchSport: match.sport,
+          usesSportLink: usesSportLink,
+          checkUspsaAlternateForms: settings.checkUspsaAlternateForms,
+        );
+        final lookupKeys = identityForms.lookupKeys;
+        final formsToStore = usesSportLink
+            ? preMappingForms.formsToStore
+            : identityForms.formsToStore;
+        final storeAlternateForms = usesSportLink
+            ? preMappingForms.storeAlternateForms
+            : identityForms.storeAlternateForms;
+
         // If doing a full recalculation, we know everyone is in the cache because we added them in previous
         // iterations of this function. In that case, we ask for 'cache only' and skip the DB query. (Time savings
         // potentially quite big?)
-        var rating = db.maybeKnownShooterSync(
-          project: project,
-          group: group,
-          memberNumber: s.memberNumber,
-          usePossibleMemberNumbers: true,
-          useCache: true,
-          onlyCache: inFullRecalc,
-        );
-
-        if(rating == null) {
-          if(ratingsToCreate.any((r) => r.allPossibleMemberNumbers.contains(s.memberNumber))) {
-            // Special case: in some cases, competitors might enter a match twice. In those cases,
-            // we'll already have created a rating for them, so don't do another one.
-            //
-            // This probably results in losing the scores for the second entry, but that's acceptable.
-            // TODO: maybe settings somewhere to control this?
+        final hitsInProbeOrder = <DbShooterRating>[];
+        for(var lookupKey in lookupKeys) {
+          var hit = db.maybeKnownShooterSync(
+            project: project,
+            group: group,
+            memberNumber: lookupKey,
+            usePossibleMemberNumbers: true,
+            useCache: true,
+            onlyCache: inFullRecalc,
+          );
+          if(hit != null) {
+            hitsInProbeOrder.add(hit);
             continue;
           }
+          // Ratings created earlier in this match are not cached until the loop flushes.
+          final pending = ratingsToCreate.firstWhereOrNull(
+            (r) => r.allPossibleMemberNumbers.contains(lookupKey) || r.memberNumber == lookupKey,
+          );
+          if(pending != null) {
+            hitsInProbeOrder.add(pending.wrappedRating);
+          }
+        }
+        final probe = selectProbeResult(hitsInProbeOrder);
+        var rating = probe.rating;
+
+        // A second entry in the same match that resolves to a rating we just
+        // created is a duplicate; skip rather than double-counting.
+        if(rating != null && ratingsToCreate.any((r) => identical(r.wrappedRating, rating))) {
+          continue;
+        }
+
+        if(probe.isMultiHit) {
+          project.addReport(RatingReport(
+            type: RatingReportType.multipleRatingsForOneMember,
+            severity: RatingReportSeverity.severe,
+            data: MultipleRatingsForOneMember(
+              incomingNumber: s.memberNumber,
+              probedForms: lookupKeys,
+              memberNumbers: probe.distinctHits.map((r) => r.memberNumber).toList(),
+              ratingGroupUuid: group.uuid,
+              ratingGroupName: group.name,
+            ),
+          ));
+        }
+
+        if(rating == null) {
           var newRating = ratingSystem.newShooterRating(s, sport: project.sport, date: match.date);
           if(usesSportLink) {
             newRating.lastClassification = project.sport.classifications.fallback();
           }
-          newRating.allPossibleMemberNumbers.addAll(possibleNumbers);
+          if(storeAlternateForms) {
+            newRating.allPossibleMemberNumbers.addAll(formsToStore);
+          }
           ratingsToCreate.add(newRating);
           newRatings.add(newRating.wrappedRating);
           if(project.sport.connectivityCalculator != null) {
@@ -1405,9 +1462,30 @@ class RatingProjectLoader {
           // Update names for existing shooters on add, to eliminate the Mel Rodero -> Mel Rodero II problem in the L2+ set
           rating.firstName = s.firstName;
           rating.lastName = s.lastName;
-          // prefer to display newer member numbers
-          rating.memberNumber = s.memberNumber;
-          rating.addKnownMemberNumbers(s.knownMemberNumbers);
+
+          if(probe.isMultiHit) {
+            // Score the winner without copying the other rating's number onto it.
+            // Point the match entry at the winner's primary number so later
+            // literal lookups in _rankMatch still find this rating.
+            s.memberNumber = rating.memberNumber;
+          }
+          else {
+            // prefer to display newer member numbers
+            rating.memberNumber = s.memberNumber;
+            rating.addKnownMemberNumbers(s.knownMemberNumbers);
+
+            // We asked for allPossibleMemberNumbers, so if this member number isn't
+            // in the knownMemberNumbers list, add it.
+            if(!rating.knownMemberNumbers.contains(s.memberNumber)) {
+              rating.addKnownMemberNumber(s.memberNumber);
+            }
+
+            // Link path stores the full alternate set. Flag/native paths only
+            // record spellings that appeared.
+            if(storeAlternateForms) {
+              rating.allPossibleMemberNumbers.addAll(formsToStore);
+            }
+          }
 
           if(!usesSportLink && s.classification != null) {
             if(rating.lastClassification == null || s.classification!.index < rating.lastClassification!.index) {
@@ -1438,12 +1516,6 @@ class RatingProjectLoader {
             rating.lastSeen = match.date;
           }
           updated += 1;
-
-          // We asked for allPossibleMemberNumbers, so if this member number isn't
-          // in the knownMemberNumbers list, add it.
-          if(!rating.knownMemberNumbers.contains(s.memberNumber)) {
-            rating.addKnownMemberNumber(s.memberNumber);
-          }
 
           // We don't need to wait on this yet, because a) it goes into the cache synchronously,
           // and b) if we need to get the same competitor from the DB, we will fetch it from the cache.

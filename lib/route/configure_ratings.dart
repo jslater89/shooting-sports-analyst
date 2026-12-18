@@ -139,6 +139,7 @@ class _ConfigureRatingsPageState extends State<ConfigureRatingsPage> {
   List<RatingGroup> get _currentGroups => _groupChange?.currentSelection ?? _groups;
 
   bool _checkDataEntryErrors = true;
+  bool _checkUspsaAlternateForms = false;
 
   ScrollController _settingsScroll = ScrollController();
   ScrollController _matchScroll = ScrollController();
@@ -230,6 +231,7 @@ class _ConfigureRatingsPageState extends State<ConfigureRatingsPage> {
       filters = null;
       _keepHistory = project.settings.preserveHistory;
       _checkDataEntryErrors = project.settings.checkDataEntryErrors;
+      _checkUspsaAlternateForms = project.settings.checkUspsaAlternateForms;
       _shooterAliases = project.settings.shooterAliases;
       _memNumMappings = project.settings.userMemberNumberMappings;
       _memNumMappingBlacklist = project.settings.memberNumberMappingBlacklist;
@@ -339,6 +341,7 @@ class _ConfigureRatingsPageState extends State<ConfigureRatingsPage> {
     return RatingProjectSettings(
       algorithm: _ratingSystem,
       checkDataEntryErrors: _checkDataEntryErrors,
+      checkUspsaAlternateForms: sport.name == ipscSportName ? _checkUspsaAlternateForms : false,
       transientDataEntryErrorSkip: false,
       preserveHistory: _keepHistory,
       memberNumberWhitelist: _memNumWhitelist,
@@ -513,6 +516,36 @@ class _ConfigureRatingsPageState extends State<ConfigureRatingsPage> {
                                 ],
                               ),
                             ),
+                            if(sport.name == ipscSportName)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                                child: Tooltip(
+                                  message: "When enabled, associate-shaped member numbers (A/TY/FY/F/TYF/FYF)\n"
+                                      "on native IPSC matches are looked up under their USPSA alternate forms.\n"
+                                      "Unseen spellings are not written onto the rating. Use for US-centric\n"
+                                      "IPSC projects such as World Shoot qualification.",
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.max,
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          "Check USPSA alternate forms",
+                                          style: Theme.of(context).textTheme.bodyLarge!,
+                                        ),
+                                      ),
+                                      Checkbox(
+                                        value: _checkUspsaAlternateForms,
+                                        onChanged: (value) {
+                                          setState(() {
+                                            _checkUspsaAlternateForms = value ?? false;
+                                          });
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             Row(
                               mainAxisSize: MainAxisSize.max,
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1027,6 +1060,7 @@ class _ConfigureRatingsPageState extends State<ConfigureRatingsPage> {
     }
     setState(() {
       _keepHistory = false;
+      _checkUspsaAlternateForms = false;
       _groups = groups;
       _validationError = "";
       _hiddenShooters = [];
