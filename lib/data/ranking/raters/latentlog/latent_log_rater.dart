@@ -208,8 +208,9 @@ class LatentLogRater extends RatingSystem<LatentLogRating, LatentLogSettings> {
   @override
   List<JsonShooterRating> ratingsToJson(
     List<ShooterRating<RatingEvent>> ratings,
+    {bool includeEmails = false}
   ) {
-    return ratings.map((e) => JsonShooterRating.fromShooterRating(e)).toList();
+    return ratings.map((e) => JsonShooterRating.fromShooterRating(e, includeEmails: includeEmails)).toList();
   }
 
   @override

@@ -129,8 +129,8 @@ class PointsRater extends RatingSystem<PointsRating, PointsSettings> {
   }
 
   @override
-  List<JsonShooterRating> ratingsToJson(List<ShooterRating> ratings) {
-    return ratings.map((e) => JsonShooterRating.fromShooterRating(e)).toList();
+  List<JsonShooterRating> ratingsToJson(List<ShooterRating> ratings, {bool includeEmails = false}) {
+    return ratings.map((e) => JsonShooterRating.fromShooterRating(e, includeEmails: includeEmails)).toList();
   }
 
   @override

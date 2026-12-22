@@ -600,7 +600,7 @@ class _RatingsViewPageState extends State<RatingsViewPage> with TickerProviderSt
       var archive = Archive();
       for(var tab in activeTabs) {
         var asList = await _ratingsForExport(tab);
-        var json = _settings.algorithm.ratingsToJson(asList);
+        var json = _settings.algorithm.ratingsToJson(asList, includeEmails: false);
         var jsonString = JsonUtf8Encoder().convert(json);
         archive.addFile(ArchiveFile("${tab.name.safeFilename()}.json", jsonString.length, jsonString));
       }
