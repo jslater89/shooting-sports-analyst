@@ -1493,13 +1493,14 @@ class RatingProjectLoader {
             }
           }
 
-          rating.division = s.division;
-          rating.ageCategory = s.ageCategory;
+          if(!usesSportLink) {
+            rating.division = s.division;
+            rating.ageCategory = s.ageCategory;
+            rating.categories = [...s.categories];
+          }
           if(s.female) {
             rating.female = true;
           }
-
-          rating.categories = [...s.categories];
 
           if(s.hasEmail || !rating.hasEmail) {
             rating.email = s.email;
