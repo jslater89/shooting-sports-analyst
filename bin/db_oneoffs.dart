@@ -106,6 +106,8 @@ import "db_oneoff_impl/llr_rho_estimate_command.dart";
 import "db_oneoff_impl/llr_rho_pairs_command.dart";
 import "db_oneoff_impl/llr_noise_model_command.dart";
 import "db_oneoff_impl/florida_triple_crown_command.dart";
+import "db_oneoff_impl/icore_classifier_gm_command.dart";
+import "db_oneoff_impl/year_group_counts_command.dart";
 
 late SSALogger _log = SSALogger("DbOneoffs");
 
@@ -604,6 +606,31 @@ Future<void> main(List<String> args) async {
         ],
       );
     }
+    else if(command == "IC3") {
+      await IcoreClassifierGmCommand(db).executor(console, []);
+    }
+    else if(command == "YGC") {
+      final ygcCmd = YearGroupCountsCommand(db);
+      final defs = ygcCmd.arguments;
+      final yearArg = defs[0] as IntMenuArgument;
+      final projectArg = defs[1] as StringMenuArgument;
+      final year = args.length > 1
+          ? (int.tryParse(args[1]) ?? yearArg.getDefault()!)
+          : yearArg.getDefault()!;
+      if(args.length > 1 && int.tryParse(args[1]) == null) {
+        console.print("Usage: YGC [year] [projectName]");
+        console.print("Example: YGC 2026 \"L2s Main LLR\"");
+        return;
+      }
+      final projectName = args.length > 2 ? args[2] : (projectArg.getDefault() ?? "");
+      await ygcCmd.executor(
+        console,
+        [
+          MenuArgumentValue<int>(argument: yearArg, value: year),
+          MenuArgumentValue<String>(argument: projectArg, value: projectName),
+        ],
+      );
+    }
     else if(command == "FTC") {
       // FTC [seasonStartYear] [project]; 0 = every season.
       final ftcCmd = FloridaTripleCrownCommand(db);
@@ -694,6 +721,8 @@ Future<void> main(List<String> args) async {
     LlrRhoPairsCommand(db),
     LlrNoiseModelCommand(db),
     FloridaTripleCrownCommand(db),
+    IcoreClassifierGmCommand(db),
+    YearGroupCountsCommand(db),
     QuitCommand(),
   ], menuHeader: "DB Oneoffs ${VersionInfo.version}", commandSelected: (command) async {
     switch(command.command?.runtimeType) {
