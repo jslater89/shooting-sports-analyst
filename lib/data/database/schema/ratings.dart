@@ -5,6 +5,7 @@
  */
 
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:collection/collection.dart';
 import 'package:isar_community/isar.dart';
@@ -357,10 +358,8 @@ class DbRatingProject with DbSportEntity implements RatingDataSource, EditableRa
     int ratingCount = ratingList.length;
 
     int stepCount = 100;
-    int totalSteps = ratingCount ~/ stepCount;
-    if(totalSteps == 0) {
-      return;
-    }
+    // At least one step, so that small projects are cleared too.
+    int totalSteps = max(1, ratingCount ~/ stepCount);
     int batchSize = (ratingCount / totalSteps).ceil();
     int removed = 0;
     int eventCount = 0;
