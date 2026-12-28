@@ -14,8 +14,12 @@
 /// Combined groups such as LO/CO are included. Stage events for the same
 /// match count as one entry.
 ///
-/// Launch: dart run bin/db_oneoffs.dart YGC [year] [project]
+/// Lady: when on, only ratings with female=true are counted. That flag is
+/// set from match entries during rating calculation.
+///
+/// Launch: dart run bin/db_oneoffs.dart YGC [year] [project] [lady]
 /// Example: dart run bin/db_oneoffs.dart YGC 2026 "L2s Main LLR"
+///          dart run bin/db_oneoffs.dart YGC 2026 "L2s Main LLR" lady
 
 import "package:collection/collection.dart";
 import "package:dart_console/dart_console.dart";
@@ -58,6 +62,12 @@ class YearGroupCountsCommand extends DbOneoffCommand {
           defaultValue: kYearGroupCountsDefaultProjectName,
           description: "Rating project name.",
         ),
+        BoolMenuArgument(
+          label: "Lady",
+          required: false,
+          defaultValue: false,
+          description: "Count only ratings marked female.",
+        ),
       ];
 
   T _arg<T>(List<MenuArgumentValue> arguments, String label, T fallback) {
@@ -75,6 +85,7 @@ class YearGroupCountsCommand extends DbOneoffCommand {
       console,
       year: _arg<int>(arguments, "Year", kYearGroupCountsDefaultYear),
       projectName: _arg<String>(arguments, "Project", kYearGroupCountsDefaultProjectName).trim(),
+      ladyOnly: _arg<bool>(arguments, "Lady", false),
     );
   }
 }
@@ -95,6 +106,7 @@ Future<void> _run(
   Console console, {
   required int year,
   required String projectName,
+  required bool ladyOnly,
 }) async {
   if (projectName.isEmpty) {
     console.print("Project name is empty.");
@@ -135,7 +147,10 @@ Future<void> _run(
       console.print("Skipping ${group.name}; failed to load ratings.");
       continue;
     }
-    final ratings = ratingsRes.unwrap();
+    var ratings = ratingsRes.unwrap();
+    if (ladyOnly) {
+      ratings = ratings.where((r) => r.female).toList();
+    }
     groupCounts.add(_GroupCounts(group, ratings));
     totalRatings += ratings.length;
   }
@@ -206,6 +221,7 @@ Future<void> _run(
   final buf = StringBuffer()
     ..writeln("=== Year group headcount and entries, $year ===")
     ..writeln("Project: $projectName")
+    ..writeln("Lady only: ${ladyOnly ? "yes" : "no"}")
     ..writeln("Project matches dated in $year: $matchesInYear")
     ..writeln(
       "Headcount: shooters with ≥1 rating event in the group in $year. "

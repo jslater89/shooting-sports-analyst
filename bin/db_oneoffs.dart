@@ -15,6 +15,7 @@ import 'package:collection/collection.dart';
 import 'package:dart_console/dart_console.dart';
 import 'package:data/stats.dart' show WeibullDistribution;
 import 'package:isar_community/isar.dart';
+import 'package:shooting_sports_analyst/closed_sources/ssa_auth_client/dart_machine_fingerprinter.dart';
 import 'package:shooting_sports_analyst/config/serialized_config.dart';
 import 'package:shooting_sports_analyst/console/labeled_progress_bar.dart';
 import 'package:shooting_sports_analyst/console/repl.dart';
@@ -108,6 +109,8 @@ import "db_oneoff_impl/llr_noise_model_command.dart";
 import "db_oneoff_impl/florida_triple_crown_command.dart";
 import "db_oneoff_impl/icore_classifier_gm_command.dart";
 import "db_oneoff_impl/year_group_counts_command.dart";
+import "db_oneoff_impl/road_warrior_command.dart";
+import "db_oneoff_impl/import_match_csv_command.dart";
 
 late SSALogger _log = SSALogger("DbOneoffs");
 
@@ -120,6 +123,8 @@ Future<void> main(List<String> args) async {
 
   await ConfigLoader().readyFuture;
   var config = ConfigLoader().config;
+  FlutterOrNative.configProvider = ServerConfigProvider(config);
+  FlutterOrNative.machineFingerprintProvider = DartOnlyMachineFingerprinter();
 
   var db = await AnalystDatabase();
   await db.ready;
@@ -134,6 +139,22 @@ Future<void> main(List<String> args) async {
       await ImportMatchCommand(db).executor(console, [
         MenuArgumentValue<String>(argument: StringMenuArgument(label: "sport"), value: sport),
         MenuArgumentValue<String>(argument: StringMenuArgument(label: "file"), value: file),
+      ]);
+    }
+    else if(command == "IMC") {
+      final flags = args.skip(3).map((a) => a.toLowerCase()).toSet();
+      if(args.length < 3 || flags.difference({"dry", "refetch"}).isNotEmpty) {
+        console.print("Usage: IMC <csvPath> <projectName> [dry] [refetch]");
+        console.print("Example: IMC /tmp/Wisconsin-USPSA-2026-Locals.csv \"Wisconsin Section LLR\" dry");
+        return;
+      }
+      final imcCmd = ImportMatchCsvCommand(db);
+      final defs = imcCmd.arguments;
+      await imcCmd.executor(console, [
+        MenuArgumentValue<String>(argument: defs[0] as StringMenuArgument, value: args[1]),
+        MenuArgumentValue<String>(argument: defs[1] as StringMenuArgument, value: args[2]),
+        MenuArgumentValue<bool>(argument: defs[2] as BoolMenuArgument, value: flags.contains("dry")),
+        MenuArgumentValue<bool>(argument: defs[3] as BoolMenuArgument, value: flags.contains("refetch")),
       ]);
     }
     else if(command == "CLP") {
@@ -614,20 +635,78 @@ Future<void> main(List<String> args) async {
       final defs = ygcCmd.arguments;
       final yearArg = defs[0] as IntMenuArgument;
       final projectArg = defs[1] as StringMenuArgument;
+      final ladyArg = defs[2] as BoolMenuArgument;
       final year = args.length > 1
           ? (int.tryParse(args[1]) ?? yearArg.getDefault()!)
           : yearArg.getDefault()!;
       if(args.length > 1 && int.tryParse(args[1]) == null) {
-        console.print("Usage: YGC [year] [projectName]");
-        console.print("Example: YGC 2026 \"L2s Main LLR\"");
+        console.print("Usage: YGC [year] [projectName] [lady]");
+        console.print("Example: YGC 2026 \"L2s Main LLR\" lady");
         return;
       }
-      final projectName = args.length > 2 ? args[2] : (projectArg.getDefault() ?? "");
+      var projectName = projectArg.getDefault() ?? "";
+      var ladyOnly = ladyArg.getDefault() ?? false;
+      bool? parseLady(String raw) {
+        final flag = raw.toLowerCase();
+        if(flag == "lady" || flag == "true" || flag == "1") {
+          return true;
+        }
+        if(flag == "all" || flag == "false" || flag == "0") {
+          return false;
+        }
+        return null;
+      }
+      if(args.length > 2) {
+        final ladyFlag = parseLady(args[2]);
+        if(ladyFlag != null) {
+          ladyOnly = ladyFlag;
+        }
+        else {
+          projectName = args[2];
+        }
+      }
+      if(args.length > 3) {
+        final ladyFlag = parseLady(args[3]);
+        if(ladyFlag == null) {
+          console.print("Usage: YGC [year] [projectName] [lady]");
+          console.print("Example: YGC 2026 \"L2s Main LLR\" lady");
+          return;
+        }
+        ladyOnly = ladyFlag;
+      }
       await ygcCmd.executor(
         console,
         [
           MenuArgumentValue<int>(argument: yearArg, value: year),
           MenuArgumentValue<String>(argument: projectArg, value: projectName),
+          MenuArgumentValue<bool>(argument: ladyArg, value: ladyOnly),
+        ],
+      );
+    }
+    else if(command == "RW") {
+      final rwCmd = RoadWarriorCommand(db);
+      final defs = rwCmd.arguments;
+      final yearArg = defs[0] as IntMenuArgument;
+      final projectArg = defs[1] as StringMenuArgument;
+      final topArg = defs[2] as IntMenuArgument;
+      final year = args.length > 1
+          ? (int.tryParse(args[1]) ?? yearArg.getDefault()!)
+          : yearArg.getDefault()!;
+      if(args.length > 1 && int.tryParse(args[1]) == null) {
+        console.print("Usage: RW [year] [projectName] [topN]");
+        console.print("Example: RW 2026 \"L2s Main LLR\" 25");
+        return;
+      }
+      final projectName = args.length > 2 ? args[2] : (projectArg.getDefault() ?? "");
+      final topN = args.length > 3
+          ? (int.tryParse(args[3]) ?? topArg.getDefault()!)
+          : topArg.getDefault()!;
+      await rwCmd.executor(
+        console,
+        [
+          MenuArgumentValue<int>(argument: yearArg, value: year),
+          MenuArgumentValue<String>(argument: projectArg, value: projectName),
+          MenuArgumentValue<int>(argument: topArg, value: topN),
         ],
       );
     }
@@ -676,6 +755,7 @@ Future<void> main(List<String> args) async {
     //SpeedAccuracyBifectaCommand(db),
     TiesCommand(db),
     ImportMatchCommand(db),
+    ImportMatchCsvCommand(db),
     // CheckLocationProportionCommand(db),
     // StateShootersCommand(db),
     ImportMiffsCommand(db),
@@ -723,6 +803,7 @@ Future<void> main(List<String> args) async {
     FloridaTripleCrownCommand(db),
     IcoreClassifierGmCommand(db),
     YearGroupCountsCommand(db),
+    RoadWarriorCommand(db),
     QuitCommand(),
   ], menuHeader: "DB Oneoffs ${VersionInfo.version}", commandSelected: (command) async {
     switch(command.command?.runtimeType) {

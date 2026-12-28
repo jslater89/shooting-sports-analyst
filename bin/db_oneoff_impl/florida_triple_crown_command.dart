@@ -14,9 +14,12 @@
 ///
 /// Match identification is by name, inside the season window:
 ///   - State: "Florida State" (USPSA only, via the project).
-///   - South: "South Florida Section" or "S Florida Section".
+///   - South: "South Florida Section" or "S Florida Section", plus the
+///     SFS-named section matches (2018 SFS Custom Gun Classic, 2019 SFS
+///     Hi Cap Championship).
 ///   - North: "North Florida Section", or a bare "Florida Section" that is
-///     not South (2020 and 2021 North used the bare name).
+///     not South (2020 and 2021 North used the bare name). The 2017 Florida
+///     Section Championship is treated as North.
 /// The selected matches are printed for each season so the picks can be
 /// checked by eye.
 ///
@@ -44,7 +47,9 @@ const int _kSeasonEndMonthExclusive = 5;
 
 final RegExp _kStatePattern = RegExp(r"Florida\s+State\b", caseSensitive: false);
 final RegExp _kSouthPattern = RegExp(r"\b(South|S\.?)\s+Florida\s+Section", caseSensitive: false);
+final RegExp _kSfsPattern = RegExp(r"\bSFS\b", caseSensitive: false);
 final RegExp _kNorthPattern = RegExp(r"\b(North|N\.?)\s+Florida\s+Section", caseSensitive: false);
+final RegExp _k2017FloridaSectionPattern = RegExp(r"\b2017\s+Florida\s+Section\b", caseSensitive: false);
 final RegExp _kBareSectionPattern = RegExp(r"Florida\s+Section", caseSensitive: false);
 final RegExp _kExcludePattern = RegExp(
   r"\b(IDPA|steel|multi-?gun|3-?gun|rifle|shotgun|PCSL)\b",
@@ -352,10 +357,10 @@ Future<void> _run(
   if (_kStatePattern.hasMatch(name)) {
     return (_Leg.state, true);
   }
-  if (_kSouthPattern.hasMatch(name)) {
+  if (_kSouthPattern.hasMatch(name) || _kSfsPattern.hasMatch(name)) {
     return (_Leg.south, true);
   }
-  if (_kNorthPattern.hasMatch(name)) {
+  if (_kNorthPattern.hasMatch(name) || _k2017FloridaSectionPattern.hasMatch(name)) {
     return (_Leg.north, true);
   }
   if (_kBareSectionPattern.hasMatch(name)) {
