@@ -8,17 +8,18 @@
 ///
 /// Matches are downloaded through the PSv2 source and saved to the database.
 /// Matches already in the database are not downloaded again unless refetch is
-/// set. If the project doesn't exist, it is created with default LLR settings
+/// set, or they're recent enough for refetch days. If the project doesn't exist, it is created with default LLR settings
 /// and the sport's default rating groups. If it does, matches are added to it,
 /// and its settings and groups are left alone.
 ///
 /// Each downloaded match is also uploaded to the SSA server, as the app does. The
-/// command won't start downloading unless this machine is allowed to upload.
-/// Matches that were already in the database are not uploaded.
+/// command won't start unless this machine is allowed to upload. Matches that
+/// were already in the database are uploaded if the server doesn't have them.
 ///
-/// A match that fails to download is reported and skipped, so rerunning the
-/// command retries only the failures. A match that downloads but fails to upload
-/// stays in the project, and is reported separately.
+/// A match that fails to download or upload is reported and skipped, so rerunning
+/// the command retries only the failures. The exception is a refetched match that
+/// fails to upload: the server still has the old version, so it has to be
+/// refetched to try again.
 ///
 /// This does not calculate ratings.
 ///
@@ -28,8 +29,10 @@
 /// - Discipline: a sport name, e.g. USPSA. All rows must be the same sport.
 /// - Match label, Match date: optional, used for console output
 ///
-/// Launch: dart run bin/db_oneoffs.dart IMC <csvPath> <project> [dry] [refetch]
+/// Launch: dart run bin/db_oneoffs.dart IMC <csvPath> <project> [dry] [refetch|refetch=<days>]
 /// Example: dart run bin/db_oneoffs.dart IMC /tmp/Wisconsin-USPSA-2026-Locals.csv "Wisconsin Section LLR" dry
+///
+/// The exit code is one of the status constants in [ImportMatchCsvCommand].
 
 import "dart:io";
 
@@ -39,6 +42,7 @@ import "package:shooting_sports_analyst/closed_sources/psv2/psv2_source.dart";
 import "package:shooting_sports_analyst/console/repl.dart";
 import "package:shooting_sports_analyst/data/database/analyst_database.dart";
 import "package:shooting_sports_analyst/data/database/match/rating_project_database.dart";
+import "package:shooting_sports_analyst/data/database/schema/match.dart";
 import "package:shooting_sports_analyst/data/database/schema/ratings.dart";
 import "package:shooting_sports_analyst/data/ranking/project_settings.dart";
 import "package:shooting_sports_analyst/data/ranking/raters/latentlog/latent_log_rater.dart";
@@ -68,7 +72,19 @@ const _downloadDelay = Duration(seconds: 5);
 const _maxConsecutiveFailures = 5;
 
 class ImportMatchCsvCommand extends DbOneoffCommand {
+  /// Every match is in the project and on the server.
+  static const statusOk = 0;
+  /// The command couldn't start or stopped early, or the server is missing
+  /// matches that are in the project.
+  static const statusFailed = 1;
+  /// Some matches couldn't be imported, but the server has every match from the
+  /// CSV that is in the project.
+  static const statusIncomplete = 2;
+
   ImportMatchCsvCommand(AnalystDatabase db) : super(db);
+
+  /// The outcome of the last run.
+  int status = statusOk;
 
   @override
   final String key = "IMC";
@@ -96,6 +112,12 @@ class ImportMatchCsvCommand extends DbOneoffCommand {
       required: false,
       defaultValue: false,
     ),
+    IntMenuArgument(
+      label: "Refetch days",
+      description: "Download matches from the last N days even if they're already in the database, to pick up corrections",
+      required: false,
+      defaultValue: 0,
+    ),
   ];
 
   @override
@@ -103,7 +125,14 @@ class ImportMatchCsvCommand extends DbOneoffCommand {
     final csvPath = arguments[0].getAs<String>();
     final projectName = arguments[1].getAs<String>().trim();
     final dryRun = arguments.length > 2 ? arguments[2].getAs<bool>() : false;
-    final refetch = arguments.length > 3 ? arguments[3].getAs<bool>() : false;
+    final refetchAll = arguments.length > 3 ? arguments[3].getAs<bool>() : false;
+    final refetchDays = arguments.length > 4 ? arguments[4].getAs<int>() : 0;
+
+    // Cleared once we get to the end.
+    status = statusFailed;
+
+    final refetchCutoff = DateTime.now().subtract(Duration(days: refetchDays));
+    bool shouldRefetch(DbShootingMatch match) => refetchAll || (refetchDays > 0 && match.date.isAfter(refetchCutoff));
 
     if(projectName.isEmpty) {
       console.print("Project name is required");
@@ -146,11 +175,16 @@ class ImportMatchCsvCommand extends DbOneoffCommand {
     console.print("");
 
     if(dryRun) {
-      await _printDryRun(console, rows, existingProject, refetch: refetch);
+      await _printDryRun(console, rows, existingProject, shouldRefetch: shouldRefetch);
+      status = statusOk;
       return;
     }
 
-    final (pointers, failures, uploadFailures, aborted) = await _importMatches(console, sport, rows, refetch: refetch);
+    final result = await _importMatches(console, sport, rows, shouldRefetch: shouldRefetch);
+    if(result == null) {
+      return;
+    }
+    final (pointers, failures, uploadFailures, aborted) = result;
 
     console.print("");
     if(pointers.isEmpty) {
@@ -169,15 +203,19 @@ class ImportMatchCsvCommand extends DbOneoffCommand {
     }
     if(uploadFailures.isNotEmpty) {
       console.print("");
-      console.print("${uploadFailures.length} matches imported, but not uploaded to the SSA server:");
+      console.print("${uploadFailures.length} matches in the project, but not uploaded to the SSA server:");
       for(final (row, reason) in uploadFailures) {
         console.print("  $row (${row.id}): $reason");
       }
-      console.print("Rerunning skips these, since they're in the database now. Upload them from the app instead.");
+      console.print("Rerun to try these again, with the same refetch setting if you used one.");
     }
     if(aborted) {
       console.print("");
       console.print("Stopped early. Check the App Check token (token.toml or db/apt.txt), then rerun to pick up the rest.");
+    }
+
+    if(!aborted && uploadFailures.isEmpty && pointers.isNotEmpty) {
+      status = failures.isEmpty ? statusOk : statusIncomplete;
     }
   }
 
@@ -231,34 +269,39 @@ class ImportMatchCsvCommand extends DbOneoffCommand {
     return (sport, rows);
   }
 
-  Future<void> _printDryRun(Console console, List<_CsvMatch> rows, DbRatingProject? project, {required bool refetch}) async {
+  Future<void> _printDryRun(Console console, List<_CsvMatch> rows, DbRatingProject? project, {
+    required bool Function(DbShootingMatch) shouldRefetch,
+  }) async {
     final projectIds = {...?project?.matchPointers.expand((p) => p.sourceIds)};
     var downloads = 0;
     var additions = 0;
     for(final row in rows) {
-      final inDatabase = await db.hasMatchBySourceId(row.id);
+      final existing = await db.getMatchBySourceId(row.id);
       final inProject = projectIds.contains(row.id);
-      final download = !inDatabase || refetch;
+      final download = existing == null || shouldRefetch(existing);
       if(download) downloads += 1;
       if(!inProject) additions += 1;
       console.print("${download ? "download" : "use existing"}${inProject ? ", already in project" : ""}: $row");
     }
     console.print("");
     console.print("Dry run: would download $downloads matches and add $additions to the project. Nothing was changed.");
+    console.print("A real run also uploads any of these that the SSA server doesn't have.");
   }
 
-  Future<(List<MatchPointer>, List<(_CsvMatch, String)>, List<(_CsvMatch, String)>, bool)> _importMatches(
+  /// Returns null if we can't upload to the SSA server, in which case nothing was
+  /// downloaded or changed.
+  Future<(List<MatchPointer>, List<(_CsvMatch, String)>, List<(_CsvMatch, String)>, bool)?> _importMatches(
     Console console,
     Sport sport,
     List<_CsvMatch> rows, {
-    required bool refetch,
+    required bool Function(DbShootingMatch) shouldRefetch,
   }) async {
     final pointers = <MatchPointer>[];
     final failures = <(_CsvMatch, String)>[];
     final uploadFailures = <(_CsvMatch, String)>[];
     var consecutiveFailures = 0;
+    var aborted = false;
     PSv2MatchSource? source;
-    SSAServerMatchSource? uploadTarget;
 
     // In debug mode, PSv2MatchSource uploads each match it fetches to the SSA
     // server, but only logs failures. Turn that off, and upload here instead so
@@ -266,73 +309,85 @@ class ImportMatchCsvCommand extends DbOneoffCommand {
     final previousDebugProvider = FlutterOrNative.debugModeProvider;
     FlutterOrNative.debugModeProvider = ServerDebugProvider(isMultiIsolate: false, isDebugMode: false);
     try {
+      final (uploadTarget, prepareError) = await _prepareUpload();
+      if(uploadTarget == null) {
+        console.print("Can't upload to the SSA server, so nothing was downloaded: $prepareError");
+        return null;
+      }
+
       for(final (i, row) in rows.indexed) {
         final progress = "[${i + 1}/${rows.length}]";
 
-        if(!refetch) {
-          final existing = await db.getMatchBySourceId(row.id);
-          if(existing != null) {
-            if(existing.sportName != sport.name) {
-              failures.add((row, "already in the database as a ${existing.sportName} match"));
-              console.print("$progress FAILED $row: ${failures.last.$2}");
-              continue;
-            }
-            pointers.add(MatchPointer.fromDbMatch(existing));
-            console.print("$progress already in database: $row");
-            continue;
+        final existing = await db.getMatchBySourceId(row.id);
+        if(existing != null && existing.sportName != sport.name) {
+          failures.add((row, "already in the database as a ${existing.sportName} match"));
+          console.print("$progress FAILED $row: ${failures.last.$2}");
+          continue;
+        }
+
+        // Matches we already have go in the project even if we stopped early, or
+        // if refetching them fails.
+        if(existing != null) {
+          pointers.add(MatchPointer.fromDbMatch(existing));
+        }
+
+        if(existing != null && (aborted || !shouldRefetch(existing))) {
+          final (uploaded, uploadError) = await _uploadIfMissing(uploadTarget, row, existing);
+          if(uploadError != null) {
+            uploadFailures.add((row, uploadError));
           }
+          console.print("$progress already in database${uploaded ? ", uploaded" : ""}${uploadError != null ? ", UPLOAD FAILED" : ""}: $row");
+          continue;
+        }
+
+        if(aborted) {
+          failures.add((row, "not attempted"));
+          continue;
         }
 
         if(source == null) {
-          final (target, uploadError) = await _prepareUpload();
-          if(target == null) {
-            console.print("Can't upload to the SSA server, so nothing was downloaded: $uploadError");
-            return (<MatchPointer>[], failures, uploadFailures, false);
-          }
-          uploadTarget = target;
           source = PSv2MatchSource();
         }
         else {
           await Future.delayed(_downloadDelay);
         }
 
+        String? failure;
         final (match, error) = await _download(source, row, sport);
         if(match == null) {
-          failures.add((row, error!.reason));
-          console.print("$progress FAILED $row: ${error.reason}");
+          failure = error!.reason;
           consecutiveFailures += 1;
-          if(error.unauthorized || consecutiveFailures >= _maxConsecutiveFailures) {
-            for(final remaining in rows.skip(i + 1)) {
-              // Matches we already have can still go in the project.
-              final existing = refetch ? null : await db.getMatchBySourceId(remaining.id);
-              if(existing != null && existing.sportName == sport.name) {
-                pointers.add(MatchPointer.fromDbMatch(existing));
-              }
-              else {
-                failures.add((remaining, "not attempted"));
-              }
+          aborted = error.unauthorized || consecutiveFailures >= _maxConsecutiveFailures;
+        }
+        else {
+          consecutiveFailures = 0;
+          if(match.shooters.isEmpty) {
+            failure = "no competitors in the results";
+          }
+          else {
+            final saved = await db.saveMatch(match);
+            if(saved.isErr()) {
+              failure = "couldn't save: ${saved.unwrapErr().message}";
             }
-            return (pointers, failures, uploadFailures, true);
+            else if(existing == null) {
+              pointers.add(MatchPointer.fromDbMatch(saved.unwrap()));
+            }
+          }
+        }
+
+        if(match == null || failure != null) {
+          failures.add((row, "$failure${existing != null ? " (keeping the version in the database)" : ""}"));
+          console.print("$progress FAILED $row: ${failures.last.$2}");
+          if(existing != null) {
+            final (_, uploadError) = await _uploadIfMissing(uploadTarget, row, existing);
+            if(uploadError != null) {
+              uploadFailures.add((row, uploadError));
+            }
           }
           continue;
         }
-        consecutiveFailures = 0;
 
-        if(match.shooters.isEmpty) {
-          failures.add((row, "no competitors in the results"));
-          console.print("$progress FAILED $row: ${failures.last.$2}");
-          continue;
-        }
-
-        final saved = await db.saveMatch(match);
-        if(saved.isErr()) {
-          failures.add((row, "couldn't save: ${saved.unwrapErr().message}"));
-          console.print("$progress FAILED $row: ${failures.last.$2}");
-          continue;
-        }
-        pointers.add(MatchPointer.fromDbMatch(saved.unwrap()));
-
-        final uploadError = await _upload(uploadTarget!, match);
+        final uploadError = await _upload(uploadTarget, match);
         if(uploadError != null) {
           uploadFailures.add((row, uploadError));
         }
@@ -344,7 +399,7 @@ class ImportMatchCsvCommand extends DbOneoffCommand {
       FlutterOrNative.debugModeProvider = previousDebugProvider;
     }
 
-    return (pointers, failures, uploadFailures, false);
+    return (pointers, failures, uploadFailures, aborted);
   }
 
   Future<(ShootingMatch?, _DownloadError?)> _download(PSv2MatchSource source, _CsvMatch row, Sport sport) async {
@@ -388,6 +443,34 @@ class ImportMatchCsvCommand extends DbOneoffCommand {
     }
     catch(e) {
       return (null, "$e");
+    }
+  }
+
+  /// Upload a match from the database if the SSA server doesn't have it. Returns
+  /// whether it was uploaded, and the reason if the check or upload failed.
+  Future<(bool, String?)> _uploadIfMissing(SSAServerMatchSource target, _CsvMatch row, DbShootingMatch dbMatch) async {
+    try {
+      if(!await target.authenticatedCanUpload()) {
+        return (false, "not signed in with an upload role");
+      }
+      final hasMatch = await target.hasMatch(row.id);
+      if(hasMatch.isErr()) {
+        final error = hasMatch.unwrapErr();
+        return (false, "couldn't check the server: "
+          "${error is NetworkErrorWithResponse ? "HTTP ${error.response.statusCode}" : error.message}");
+      }
+      if(hasMatch.unwrap()) {
+        return (false, null);
+      }
+      final match = await dbMatch.hydrate();
+      if(match.isErr()) {
+        return (false, "couldn't read the match from the database: ${match.unwrapErr().message}");
+      }
+      final error = await _upload(target, match.unwrap());
+      return (error == null, error);
+    }
+    catch(e) {
+      return (false, "$e");
     }
   }
 

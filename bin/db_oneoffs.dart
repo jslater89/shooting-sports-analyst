@@ -143,8 +143,12 @@ Future<void> main(List<String> args) async {
     }
     else if(command == "IMC") {
       final flags = args.skip(3).map((a) => a.toLowerCase()).toSet();
-      if(args.length < 3 || flags.difference({"dry", "refetch"}).isNotEmpty) {
-        console.print("Usage: IMC <csvPath> <projectName> [dry] [refetch]");
+      const refetchDaysPrefix = "refetch=";
+      final refetchDaysFlag = flags.where((f) => f.startsWith(refetchDaysPrefix)).firstOrNull;
+      final refetchDays = refetchDaysFlag == null ? 0 : int.tryParse(refetchDaysFlag.substring(refetchDaysPrefix.length));
+      if(args.length < 3 || refetchDays == null || refetchDays < 0 || flags.difference({"dry", "refetch", refetchDaysFlag}).isNotEmpty) {
+        exitCode = ImportMatchCsvCommand.statusFailed;
+        console.print("Usage: IMC <csvPath> <projectName> [dry] [refetch|refetch=<days>]");
         console.print("Example: IMC /tmp/Wisconsin-USPSA-2026-Locals.csv \"Wisconsin Section LLR\" dry");
         return;
       }
@@ -155,7 +159,9 @@ Future<void> main(List<String> args) async {
         MenuArgumentValue<String>(argument: defs[1] as StringMenuArgument, value: args[2]),
         MenuArgumentValue<bool>(argument: defs[2] as BoolMenuArgument, value: flags.contains("dry")),
         MenuArgumentValue<bool>(argument: defs[3] as BoolMenuArgument, value: flags.contains("refetch")),
+        MenuArgumentValue<int>(argument: defs[4] as IntMenuArgument, value: refetchDays),
       ]);
+      exitCode = imcCmd.status;
     }
     else if(command == "CLP") {
       await CheckLocationProportionCommand(db).executor(console, []);
