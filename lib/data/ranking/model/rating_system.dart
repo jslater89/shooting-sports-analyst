@@ -144,7 +144,7 @@ abstract class RatingSystem<T extends ShooterRating, S extends RaterSettings> {
 
   /// Return a string containing a JSON representation of the
   /// given shooter ratings.
-  List<JsonShooterRating> ratingsToJson(List<ShooterRating> ratings);
+  List<JsonShooterRating> ratingsToJson(List<ShooterRating> ratings, {bool includeEmails = false});
 
   /// Encode the given shooter ratings into a JSON object.
   void encodeToJson(Map<String, dynamic> json);
@@ -370,6 +370,7 @@ class JsonShooterRating {
   final String memberNumber;
   final List<String> knownMemberNumbers;
   final List<String> possibleMemberNumbers;
+  final String? email;
   final String name;
   final String division;
   final double rating;
@@ -381,15 +382,17 @@ class JsonShooterRating {
     required this.rating,
     required this.knownMemberNumbers,
     required this.possibleMemberNumbers,
+    this.email,
   });
 
-  JsonShooterRating.fromShooterRating(ShooterRating rating) :
+  JsonShooterRating.fromShooterRating(ShooterRating rating, {bool includeEmails = false}) :
     memberNumber = rating.memberNumber,
     knownMemberNumbers = rating.knownMemberNumbers.toList(),
     possibleMemberNumbers = rating.allPossibleMemberNumbers.toList(),
     name = rating.getName(suffixes: false),
     division = rating.division?.name ?? "(unknown)",
-    rating = rating.rating;
+    rating = rating.rating,
+    email = includeEmails ? rating.email : null;
 
   factory JsonShooterRating.fromJson(Map<String, dynamic> json) => _$JsonShooterRatingFromJson(json);
   Map<String, dynamic> toJson() => _$JsonShooterRatingToJson(this);

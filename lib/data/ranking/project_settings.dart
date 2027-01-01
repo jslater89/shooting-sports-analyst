@@ -24,6 +24,7 @@ const _hiddenShootersKey = "hiddenShooters";
 const _memberNumberCorrectionsKey = "memNumCorrections";
 const _recognizedDivisionsKey = "recDivs";
 const _checkDataEntryKey = "checkDataEntry";
+const _checkUspsaAlternateFormsKey = "checkUspsaAlternateForms";
 
 class RatingProjectSettings {
   // All of the below are serialized
@@ -34,6 +35,12 @@ class RatingProjectSettings {
   bool transientDataEntryErrorSkip;
 
   bool checkDataEntryErrors;
+
+  /// When true on an IPSC project, native IPSC matches look up associate-shaped
+  /// numbers (A/TY/FY/F/TYF/FYF) under their USPSA alternate forms. Unseen
+  /// spellings are not written onto the rating. Ignored for other sports.
+  bool checkUspsaAlternateForms;
+
   List<String> memberNumberWhitelist;
   late MemberNumberCorrectionContainer memberNumberCorrections;
 
@@ -84,6 +91,7 @@ class RatingProjectSettings {
   RatingProjectSettings({
     this.preserveHistory = false,
     this.checkDataEntryErrors = true,
+    this.checkUspsaAlternateForms = false,
     this.transientDataEntryErrorSkip = false,
     required this.algorithm,
     this.memberNumberWhitelist = const [],
@@ -102,6 +110,7 @@ class RatingProjectSettings {
 
   void encodeToJson(Map<String, dynamic> map) {
     map[_checkDataEntryKey] = checkDataEntryErrors;
+    map[_checkUspsaAlternateFormsKey] = checkUspsaAlternateForms;
     map[_keepHistoryKey] = preserveHistory;
     map[_whitelistKey] = memberNumberWhitelist;
     map[_aliasesKey] = shooterAliases;
@@ -128,6 +137,7 @@ class RatingProjectSettings {
     return RatingProjectSettings(
       algorithm: algorithm,
       checkDataEntryErrors: (encodedProject[_checkDataEntryKey] ?? true) as bool,
+      checkUspsaAlternateForms: (encodedProject[_checkUspsaAlternateFormsKey] ?? false) as bool,
       preserveHistory: encodedProject[_keepHistoryKey] as bool,
       memberNumberWhitelist: ((encodedProject[_whitelistKey] ?? []) as List<dynamic>).map((item) => item as String).toList(),
       shooterAliases: ((encodedProject[_aliasesKey] ?? defaultShooterAliases) as Map<String, dynamic>).map<String, String>((k, v) =>
@@ -154,6 +164,7 @@ class RatingProjectSettings {
     return RatingProjectSettings(
       algorithm: algorithm,
       checkDataEntryErrors: project.settings.checkDataEntryErrors,
+      checkUspsaAlternateForms: false,
       preserveHistory: project.settings.preserveHistory,
       memberNumberWhitelist: project.settings.memberNumberWhitelist,
       shooterAliases: project.settings.shooterAliases,

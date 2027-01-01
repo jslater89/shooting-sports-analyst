@@ -124,8 +124,8 @@ class Glicko2Rater extends RatingSystem<Glicko2Rating, Glicko2Settings> {
   }
 
   @override
-  List<JsonShooterRating> ratingsToJson(List<ShooterRating<RatingEvent>> ratings) {
-    return ratings.map((e) => JsonShooterRating.fromShooterRating(e)).toList();
+  List<JsonShooterRating> ratingsToJson(List<ShooterRating<RatingEvent>> ratings, {bool includeEmails = false}) {
+    return ratings.map((e) => JsonShooterRating.fromShooterRating(e, includeEmails: includeEmails)).toList();
   }
 
   @override

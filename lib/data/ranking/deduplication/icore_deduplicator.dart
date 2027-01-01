@@ -156,7 +156,7 @@ class IcoreDeduplicator extends StandardDeduplicator {
   factory IcoreDeduplicator() => _instance;
 
   @override
-  List<String> alternateForms(String number, {bool includeInternationalVariants = false}) {
+  List<String> alternateForms(String number, {bool includeInternationalVariants = false, bool includeNoncanonicalVariants = false}) {
     var member = IcoreMemberNumber(number);
     if(!member.lifeMember) {
       return [member.normalizedNumber, "L${member.normalizedNumber}"];

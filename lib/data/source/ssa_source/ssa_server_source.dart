@@ -112,6 +112,19 @@ class SSAServerMatchSource extends MatchSource<ServerMatchType, SSAServerMatchFe
     return json["needsMatch"] as bool? ?? false;
   }
 
+  /// Whether the server has a match with this source ID.
+  Future<Result<bool, MatchSourceError>> hasMatch(String sourceId) async {
+    var response = await makeAuthenticatedRequest("GET", "/match/has/$sourceId");
+    if(response.statusCode != 200) {
+      return Result.err(NetworkErrorWithResponse(response));
+    }
+    var json = jsonDecode(utf8.decode(response.bodyBytes));
+    if(json case {"hasMatch": bool hasMatch}) {
+      return Result.ok(hasMatch);
+    }
+    return Result.err(FormatError(StringError("unexpected response")));
+  }
+
   Future<MatchSourceError?> uploadMatch(ShootingMatch match) async {
     if(!canUpload) {
       return MatchSourceError.noCredentials;

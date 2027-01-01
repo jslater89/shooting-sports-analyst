@@ -77,6 +77,9 @@ class RatingReport {
         case RatingReportType.fiftyPercentDnfs:
           _data = FiftyPercentDnfs.fromJson(jsonDecode(jsonEncodedData));
           break;
+        case RatingReportType.multipleRatingsForOneMember:
+          _data = MultipleRatingsForOneMember.fromJson(jsonDecode(jsonEncodedData));
+          break;
       }
     }
     return _data!;
@@ -118,7 +121,8 @@ enum RatingReportType {
   duplicateUserMapping,
   duplicateAutoMapping,
   blacklistedMapping,
-  fiftyPercentDnfs;
+  fiftyPercentDnfs,
+  multipleRatingsForOneMember;
 
   String get dropdownName => switch(this) {
     RatingReportType.stringDifferenceNameForSameNumber => "Possibly-distinct names",
@@ -130,6 +134,7 @@ enum RatingReportType {
     RatingReportType.duplicateAutoMapping => "Duplicate auto mapping",
     RatingReportType.blacklistedMapping => "Blacklisted mapping",
     RatingReportType.fiftyPercentDnfs => "High DNF rate at match",
+    RatingReportType.multipleRatingsForOneMember => "Multiple Ratings For One Member",
   };
 
   String listItemTitle(RatingReportData data) {
@@ -154,6 +159,9 @@ enum RatingReportType {
         return "Blacklisted mapping in ${data.ratingGroupName}";
       case RatingReportType.fiftyPercentDnfs:
         return "High DNF rate at match in ${data.ratingGroupName}";
+      case RatingReportType.multipleRatingsForOneMember:
+        var typedData = data as MultipleRatingsForOneMember;
+        return "Multiple ratings for ${typedData.incomingNumber} in ${typedData.ratingGroupName}";
     }
   }
 
@@ -186,6 +194,9 @@ enum RatingReportType {
       case RatingReportType.fiftyPercentDnfs:
         var typedData = data as FiftyPercentDnfs;
         return "Match: ${typedData.matchName}";
+      case RatingReportType.multipleRatingsForOneMember:
+        var typedData = data as MultipleRatingsForOneMember;
+        return "Hit: ${typedData.memberNumbers.join(", ")}";
     }
   }
 }
@@ -494,5 +505,47 @@ class FiftyPercentDnfs extends RatingReportData {
   @override
   String toString() {
     return "FiftyPercentDnfs(matchDbId: $matchDbId, matchName: $matchName, ratingGroupUuid: $ratingGroupUuid, ratingGroupName: $ratingGroupName)";
+  }
+}
+
+@JsonSerializable()
+class MultipleRatingsForOneMember extends RatingReportData {
+  MultipleRatingsForOneMember({
+    required this.incomingNumber,
+    required this.probedForms,
+    required this.memberNumbers,
+    required this.ratingGroupUuid,
+    required this.ratingGroupName,
+  });
+
+  String incomingNumber;
+  List<String> probedForms;
+  List<String> memberNumbers;
+  String ratingGroupUuid;
+  String ratingGroupName;
+
+  factory MultipleRatingsForOneMember.fromJson(Map<String, dynamic> json) => _$MultipleRatingsForOneMemberFromJson(json);
+  Map<String, dynamic> toJson() => _$MultipleRatingsForOneMemberToJson(this);
+
+  @override
+  bool operator==(Object other) {
+    if(other is! MultipleRatingsForOneMember) {
+      return false;
+    }
+    if(incomingNumber != other.incomingNumber || ratingGroupUuid != other.ratingGroupUuid) {
+      return false;
+    }
+    if(memberNumbers.length != other.memberNumbers.length) {
+      return false;
+    }
+    if(!memberNumbers.containsOnly(other.memberNumbers)) {
+      return false;
+    }
+    return true;
+  }
+
+  @override
+  String toString() {
+    return "MultipleRatingsForOneMember(incomingNumber: $incomingNumber, probedForms: $probedForms, memberNumbers: $memberNumbers, ratingGroupUuid: $ratingGroupUuid, ratingGroupName: $ratingGroupName)";
   }
 }

@@ -77,7 +77,10 @@ enum Permission {
   ratingLeaderboardCompetitorHistory("leaderboard:drilldown"),
 
   /// Permission to view nondefault projects on the rating leaderboard.
-  ratingLeaderboardChangeProjects("leaderboard:changeprojects");
+  ratingLeaderboardChangeProjects("leaderboard:changeprojects"),
+
+  /// Permission to view emails on rating objects.
+  viewEmails("ratings:view:emails");
 
   /// The name of the permission, for use in the database and other contexts
   /// where the enum name is over-long.

@@ -94,7 +94,12 @@ class _ShooterStatsDialogState extends State<ShooterStatsDialog> {
   final ScrollController _leftController = ScrollController();
 
   late ApplicationPreferences _appPrefs;
-  RatingEvent? _highlighted;
+  /// Value last passed to [GlobalObjectKey] for the highlighted row.
+  /// Event rows use the event's [hashCode]; match rows share one object per match,
+  /// so every stage event of that match highlights the same row.
+  Object? _highlightKey;
+  /// Match source id to the [GlobalObjectKey] value for that match-history row.
+  final Map<String, Object> _matchRowKeys = {};
   List<Widget>? _eventLines;
   List<Widget>? _historyLines;
   bool showingEvents = true;
@@ -207,6 +212,8 @@ class _ShooterStatsDialogState extends State<ShooterStatsDialog> {
 
   List<Widget> _buildHistoryLines() {
     List<Widget> widgets = [];
+    _matchRowKeys.clear();
+    _highlightKey = null;
 
     // Only explain the parenthetical values if at least one row has them.
     final hasReferences = displayedStats.matchHistory.any((e) => e.hasReference);
@@ -269,25 +276,30 @@ class _ShooterStatsDialogState extends State<ShooterStatsDialog> {
       // already scaled
       entry.scaledRatingChange = entry.ratingChange;
 
+      final rowKey = Object();
+      _registerMatchRow(entry, rowKey);
       widgets.add(ClickableLink(
         onTap: () {
           _launchScoreView(entry.divisionEntered, entry.match);
         },
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12.0),
-          child: Row(
-            children: [
-              Expanded(flex: 4, child:
-                Tooltip(
-                  child: Text(matchName, style: Theme.of(context).textTheme.bodyMedium),
-                  message: programmerYmdFormat.format(entry.match.date),
-                )
-              ),
-              Expanded(flex: 1, child: Text(placeText, style: Theme.of(context).textTheme.bodyMedium, textAlign: TextAlign.end)),
-              Expanded(flex: 1, child: Text(competitorsText, style: Theme.of(context).textTheme.bodyMedium, textAlign: TextAlign.end)),
-              Expanded(flex: 1, child: textWidget),
-              Expanded(flex: 1, child: Text("${widget.rating.formatNumericRatingChange(entry.scaledRatingChange ?? 0)}", style: Theme.of(context).textTheme.bodyMedium, textAlign: TextAlign.end))
-            ],
+          child: _StatefulContainer(
+            key: GlobalObjectKey(rowKey),
+            child: Row(
+              children: [
+                Expanded(flex: 4, child:
+                  Tooltip(
+                    child: Text(matchName, style: Theme.of(context).textTheme.bodyMedium),
+                    message: programmerYmdFormat.format(entry.match.date),
+                  )
+                ),
+                Expanded(flex: 1, child: Text(placeText, style: Theme.of(context).textTheme.bodyMedium, textAlign: TextAlign.end)),
+                Expanded(flex: 1, child: Text(competitorsText, style: Theme.of(context).textTheme.bodyMedium, textAlign: TextAlign.end)),
+                Expanded(flex: 1, child: textWidget),
+                Expanded(flex: 1, child: Text("${widget.rating.formatNumericRatingChange(entry.scaledRatingChange ?? 0)}", style: Theme.of(context).textTheme.bodyMedium, textAlign: TextAlign.end))
+              ],
+            ),
           ),
         ),
       ));
@@ -449,6 +461,7 @@ class _ShooterStatsDialogState extends State<ShooterStatsDialog> {
                                       // rebuild chart and event table
                                       _eventLines = null;
                                       _historyLines = null;
+                                      _highlightKey = null;
                                       _series = null;
                                       _chart = null;
                                       displayedStats = stats;
@@ -479,6 +492,7 @@ class _ShooterStatsDialogState extends State<ShooterStatsDialog> {
                             onTap: () {
                               setState(() {
                                 showingEvents = !showingEvents;
+                                _highlightKey = null;
                               });
                               _appPrefs.shooterStatsHistoryType = showingEvents ? ShooterStatsHistoryType.events : ShooterStatsHistoryType.matches;
                               AnalystDatabase().savePreferencesSync(_appPrefs);
@@ -767,24 +781,61 @@ class _ShooterStatsDialogState extends State<ShooterStatsDialog> {
     }));
   }
 
+  void _registerMatchRow(MatchHistoryEntry entry, Object rowKey) {
+    for(final id in entry.match.sourceIds) {
+      _matchRowKeys[id] = rowKey;
+    }
+    _matchRowKeys[entry.event.wrappedEvent.matchId] = rowKey;
+  }
+
+  Object? _matchRowKeyFor(RatingEvent event) {
+    final direct = _matchRowKeys[event.wrappedEvent.matchId];
+    if(direct != null) {
+      return direct;
+    }
+    for(final id in event.match.sourceIds) {
+      final key = _matchRowKeys[id];
+      if(key != null) {
+        return key;
+      }
+    }
+    return null;
+  }
+
   void _highlight(AccumulatedRatingEvent e) {
-    var oldState = GlobalObjectKey(_highlighted.hashCode).currentState;
-    if(oldState != null) {
-      oldState as _StatefulContainerState;
-      oldState.highlighted = false;
+    // Event history has one row per rating event. Match history has one row per
+    // match, so stage events for that match all resolve to the same key.
+    final Object? keyValue = showingEvents ? e.baseEvent.hashCode : _matchRowKeyFor(e.baseEvent);
+
+    if(keyValue != null && keyValue == _highlightKey) {
+      final ctx = GlobalObjectKey(keyValue).currentContext;
+      if(ctx != null) {
+        Scrollable.ensureVisible(ctx);
+      }
+      return;
     }
 
-    setState(() {
-      _highlighted = e.baseEvent;
-    });
+    if(_highlightKey != null) {
+      final oldState = GlobalObjectKey(_highlightKey!).currentState;
+      if(oldState is _StatefulContainerState) {
+        oldState.highlighted = false;
+      }
+    }
 
-    var key = GlobalObjectKey(e.baseEvent.hashCode);
-    var ctx = key.currentContext;
-    if(ctx != null) Scrollable.ensureVisible(ctx);
+    _highlightKey = keyValue;
 
-    var state = key.currentState;
-    if(state != null) {
-      state as _StatefulContainerState;
+    if(keyValue == null) {
+      return;
+    }
+
+    final key = GlobalObjectKey(keyValue);
+    final ctx = key.currentContext;
+    if(ctx != null) {
+      Scrollable.ensureVisible(ctx);
+    }
+
+    final state = key.currentState;
+    if(state is _StatefulContainerState) {
       state.highlighted = true;
     }
   }
